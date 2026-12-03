@@ -55,8 +55,9 @@ body{background:var(--bg);font-family:'Hiragino Kaku Gothic ProN','Meiryo',sans-
 .clip-top{display:flex;align-items:center;gap:8px;}
 .play-btn{background:var(--green);color:#000;border:none;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap;}
 .clip-text{flex:1;min-width:0;background:#2a2a2a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:13px;}
-.del-btn{background:transparent;border:1px solid #555;color:#888;border-radius:6px;padding:4px 8px;font-size:13px;cursor:pointer;flex-shrink:0;}
-.del-btn.confirming{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700;}
+.del-btn{background:transparent;border:1px solid #555;color:#ccc;border-radius:8px;min-width:44px;height:44px;font-size:16px;cursor:pointer;flex-shrink:0;touch-action:manipulation;-webkit-tap-highlight-color:rgba(255,71,87,.4);}
+.del-btn:active{background:var(--accent);color:#fff;}
+#toast button{margin-left:10px;min-height:36px;padding:4px 12px;border:none;border-radius:8px;background:var(--accent2);color:#000;font-size:13px;font-weight:800;touch-action:manipulation;}
 .clip-params{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--border);padding-top:8px;}
 .param-row{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub);}
 .param-row input[type=range]{flex:1;cursor:pointer;accent-color:var(--accent);}
@@ -326,15 +327,29 @@ async function ensureAudio(){
     return null;
   }
 }
-function toast(msg){
+// onUndo を渡すと「元に戻す」ボタンもつける
+function toast(msg,onUndo){
   const t=document.getElementById('toast');
   t.textContent=msg; t.style.display='block';
+  if(onUndo){
+    const b=document.createElement('button');
+    b.textContent='元に戻す';
+    b.onclick=()=>{ t.style.display='none'; onUndo(); };
+    t.appendChild(b);
+  }
   clearTimeout(t._t); t._t=setTimeout(()=>t.style.display='none',4000);
 }
 
 // =============================================
 // SPEECH RECOGNITION
 // =============================================
+let lateInput=null;   // おくれて届いた文字を入れる、いちばん新しいブロックの入力らん
+let recogWait=false;  // 前の聞き取りが終わるのを待って、始め直す
+function startRecog(){
+  if(!recognition) return;
+  if(recogActive){ recogWait=true; try{recognition.abort();}catch(e){} return; }
+  try{recognition.start();}catch(e){}
+}
 function initRecog(){
   if(recognition) return;
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -343,7 +358,13 @@ function initRecog(){
   recognition.lang='ja-JP'; recognition.interimResults=true; recognition.continuous=true;
   recognition.onresult=e=>{
     const t=Array.from(e.results).map(r=>r[0].transcript).join('');
+    if(recogWait) return; // 前の録音の分
     window._lastTranscript=t;
+    if(!isRec){
+      // 録音を止めたあとに届いた分。自分で書きかえていなければ、ブロックに入れる
+      if(lateInput&&lateInput.value===lateInput.dataset.auto) lateInput.value=lateInput.dataset.auto=t;
+      return;
+    }
     document.getElementById('caption').textContent=t;
     if(displayMode==='bubble'){
       const b=document.getElementById(activeSpeaker==='right'?'bub-r':'bub-l');
@@ -351,8 +372,14 @@ function initRecog(){
     }
   };
   recognition.onstart=()=>recogActive=true;
-  recognition.onend=()=>recogActive=false;
-  recognition.onerror=()=>recogActive=false;
+  recognition.onend=()=>{
+    recogActive=false;
+    if(recogWait){ recogWait=false; if(isRec) startRecog(); }
+  };
+  recognition.onerror=e=>{
+    if(e.error==='aborted'||e.error==='no-speech') return;
+    toast('字幕の自動入力が使えませんでした（'+e.error+'）\n文字は手で入力できます');
+  };
 }
 
 // =============================================
@@ -369,7 +396,7 @@ const startRec=async(e)=>{
   if(!stream) return;
   // マイクの許可を待つあいだに指が離れたら、録音を始めない（止まらなくなるため）
   if(!recHeld){ toast('マイクの準備ができました。\nもう一度、長押しで録音してください'); return; }
-  chunks=[]; isRec=true;
+  chunks=[]; isRec=true; lateInput=null;
   const rb=document.getElementById('rec-btn');
   rb.classList.add('recording'); rb.textContent='録音中…';
   document.getElementById('rec-ind').style.display='block';
@@ -383,7 +410,7 @@ const startRec=async(e)=>{
   mediaRecorder.onstop=createClip;
   mediaRecorder.start();
   initRecog();
-  if(recognition&&!recogActive){ try{recognition.start();}catch(e){} }
+  startRecog();
 };
 const stopRec=(e)=>{
   recHeld=false;
@@ -401,6 +428,7 @@ const stopRec=(e)=>{
 // =============================================
 // CLIP
 // =============================================
+let clipCount=0;
 function createClip(){
   if(chunks.length===0){ toast('音が録れませんでした。\nもう少し長く押して録音してください'); return; }
   // 録音の形式はブラウザによってちがう（iPhoneはmp4）ので、実際の形式を使う
@@ -444,14 +472,31 @@ function createClip(){
   div.querySelector('.pitch-r').oninput=function(){div.querySelector('.pitch-v').textContent=parseFloat(this.value).toFixed(2);};
   div.querySelector('.vol-r').oninput=function(){div.querySelector('.vol-v').textContent=parseFloat(this.value).toFixed(2);};
   div.querySelector('.play-btn').onclick=()=>playSingle(div);
-  // 録音は作り直せないので、2回押したら消す（確認ダイアログはブラウザに止められることがある）
-  const del=div.querySelector('.del-btn');
-  let delTimer;
-  del.onclick=()=>{
-    if(del.classList.contains('confirming')){ clearTimeout(delTimer); stopAll(); div.remove(); URL.revokeObjectURL(url); updatePAB(); return; }
-    del.classList.add('confirming'); del.textContent='消す？';
-    delTimer=setTimeout(()=>{ del.classList.remove('confirming'); del.textContent='✕'; },3000);
+  // 録音は作り直せないので、消したあとに「元に戻す」を出す
+  div.dataset.no=++clipCount;
+  const removeClip=()=>{
+    if(!div.isConnected) return;
+    stopAll(); div.remove(); updatePAB();
+    toast('ブロックを消しました',()=>{
+      const list=document.getElementById('block-list');
+      const older=[...list.querySelectorAll('.clip')].find(c=>Number(c.dataset.no)<Number(div.dataset.no));
+      list.insertBefore(div,older||null);
+      updatePAB();
+    });
   };
+  const del=div.querySelector('.del-btn');
+  del.setAttribute('aria-label','このブロックを消す');
+  del.onclick=removeClip;
+  // スマホで click が届かないことがあっても消えるように、指を離したときにも受け取る
+  let tapAt=null;
+  del.addEventListener('touchstart',e=>{ tapAt={x:e.touches[0].clientX,y:e.touches[0].clientY}; },{passive:true});
+  del.addEventListener('touchend',e=>{
+    const t=e.changedTouches[0];
+    if(tapAt&&Math.hypot(t.clientX-tapAt.x,t.clientY-tapAt.y)<12){ e.preventDefault(); removeClip(); }
+    tapAt=null;
+  });
+  lateInput=div.querySelector('.clip-text');
+  lateInput.dataset.auto=lateInput.value;
   document.getElementById('block-list').prepend(div);
   updatePAB();
 }
