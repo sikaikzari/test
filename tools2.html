@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Auto Tools Launcher</title>
+    <meta name="description" content="GitHubに置いた自作ツールを一覧にして、ボタンから開けるリンク集">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="apple-touch-icon" href="AutoLauncher.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -346,43 +347,73 @@
             }
         }
 
+        // 各ツールの <meta name="description"> を読んで、カードに説明文を出す
+        // 説明がない・読み込めないときは、元の表示のままにする
+        const descriptionCache = {};
+
+        function loadDescription(url) {
+            if (!descriptionCache[url]) {
+                descriptionCache[url] = fetch(url)
+                    .then(res => res.ok ? res.text() : '')
+                    .then(html => {
+                        const doc = new DOMParser().parseFromString(html, 'text/html');
+                        const meta = doc.querySelector('meta[name="description"]');
+                        return meta ? (meta.getAttribute('content') || '').trim() : '';
+                    })
+                    .catch(() => '');
+            }
+            return descriptionCache[url];
+        }
+
+        async function showDescription(card, url) {
+            const text = await loadDescription(url);
+            if (!text) return;
+            const el = card.querySelector('.description');
+            el.textContent = text;
+            el.classList.remove('uppercase', 'tracking-widest');
+            el.classList.add('leading-relaxed', 'mt-1');
+        }
+
         // 🔥 ここにファイル名を書くと、一番上にHOTとして出るゆ
         const HOT_FILES = ['spritestudio5.html'];
 
         function makeHotCard(name, url) {
             const card = document.createElement('div');
-            card.className = 'card p-5 rounded-2xl flex justify-between items-center shadow-md text-white';
+            card.className = 'card p-5 rounded-2xl flex justify-between items-center gap-3 shadow-md text-white';
             card.style.background = 'linear-gradient(135deg, #f97316, #ec4899)';
             card.innerHTML = `
-                <div class="flex items-center gap-4">
-                    <div class="bg-white/20 p-3 rounded-xl text-xl">🔥</div>
-                    <div>
-                        <h3 class="font-bold">${name}</h3>
+                <div class="flex items-center gap-4 min-w-0">
+                    <div class="flex-shrink-0 bg-white/20 p-3 rounded-xl text-xl">🔥</div>
+                    <div class="min-w-0">
+                        <h3 class="font-bold break-words">${name}</h3>
                         <p class="text-xs uppercase tracking-widest text-white/80">Hot Pick</p>
+                        <p class="description text-xs text-white"></p>
                     </div>
                 </div>
                 <a href="${url}" class="bg-white/15 border border-white/70 text-white hover:bg-white/25 px-5 py-2 rounded-xl text-sm font-bold transition whitespace-nowrap">
                     開く
                 </a>
             `;
+            showDescription(card, url);
             return card;
         }
 
         function makeSingleCard(name, url) {
             const card = document.createElement('div');
-            card.className = 'card bg-white p-5 rounded-2xl border border-gray-100 flex justify-between items-center shadow-sm';
+            card.className = 'card bg-white p-5 rounded-2xl border border-gray-100 flex justify-between items-center gap-3 shadow-sm';
             card.innerHTML = `
-                <div class="flex items-center gap-4">
-                    <div class="bg-blue-50 p-3 rounded-xl text-xl">📄</div>
-                    <div>
-                        <h3 class="font-bold text-gray-800">${name}</h3>
-                        <p class="text-xs text-gray-400 uppercase tracking-widest">HTML Tool</p>
+                <div class="flex items-center gap-4 min-w-0">
+                    <div class="flex-shrink-0 bg-blue-50 p-3 rounded-xl text-xl">📄</div>
+                    <div class="min-w-0">
+                        <h3 class="font-bold break-words text-gray-800">${name}</h3>
+                        <p class="description text-xs text-gray-500 uppercase tracking-widest">HTML Tool</p>
                     </div>
                 </div>
                 <a href="${url}" class="bg-gray-800 hover:bg-black text-white px-5 py-2 rounded-xl text-sm font-bold transition shadow-md whitespace-nowrap">
                     開く
                 </a>
             `;
+            showDescription(card, url);
             return card;
         }
 
@@ -399,9 +430,12 @@
                 <div class="bg-purple-50 p-3 rounded-xl text-xl">📂</div>
                 <div class="flex-1">
                     <h3 class="font-bold text-gray-800">${base}* <span class="text-xs text-gray-400 font-normal">${items.length}件</span></h3>
-                    <p class="text-xs text-gray-400 uppercase tracking-widest">Serial Group</p>
+                    <p class="description text-xs text-gray-500 uppercase tracking-widest">Serial Group</p>
                 </div>
             `;
+
+            // グループは一番新しい番号のツールの説明を出す
+            showDescription(header, items[0].url);
 
             const body = document.createElement('div');
             body.className = 'border-t border-gray-100';
