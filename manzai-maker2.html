@@ -48,6 +48,7 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--border)
 #stop-btn{flex:.7;background:var(--accent2);}
 .hold{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:none!important;}
 /* 録音中は、押しているボタンそのものがゆっくり点滅する */
+.hold.preparing{opacity:.6;}
 .hold.recording{color:#fff;animation:rec-blink 1.8s ease-in-out infinite;}
 @keyframes rec-blink{0%,100%{background:#ff4757;}50%{background:#7a1822;}}
 
@@ -77,7 +78,7 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--border)
 #block-list.sorting .clip-params{display:none;}
 #block-list.sorting .grip{opacity:0;} /* 消すと指の追跡が切れるので、見えなくするだけ */
 #block-list .clip.dragging{position:fixed;z-index:50;opacity:.94;box-shadow:0 10px 30px #000;pointer-events:none;}
-.drop-mark{height:62px;border:2px dashed var(--accent2);border-radius:10px;}
+.drop-mark{height:62px;}
 
 /* お絵かきタブ */
 #editor{position:fixed;top:0;left:0;width:100%;height:100vh;height:calc(var(--vh,1vh)*100);z-index:150;background:var(--bg);display:flex;flex-direction:column;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));-webkit-user-select:none;user-select:none;}
@@ -108,6 +109,8 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--border)
 .slot-name{padding-right:28px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .sample{display:flex;align-items:center;gap:6px;padding:4px 12px 4px 4px;}
 .sample canvas{width:36px;height:36px;background:#fff;border-radius:6px;}
+.draft{padding:4px;}
+.draft canvas{display:block;width:56px;height:56px;background:#fff;border-radius:6px;}
 .slot-pics{display:flex;gap:6px;}
 .slot-pic{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;}
 .slot-pic span{font-size:11px;text-align:center;}
@@ -123,10 +126,9 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--border)
 #emoji-row .emoji{font-size:20px;padding:6px 8px;}
 #emoji-input{width:130px;background:#2a2a2a;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font-size:16px;}
 .layer-row{min-height:54px;border-radius:8px;padding:4px 6px;background:#141414;}
-.layer-row.over{outline:2px dashed var(--accent2);}
 .lay-chip{touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;min-height:40px;}
-.lay-chip.dragging{position:fixed;z-index:60;opacity:.92;box-shadow:0 8px 24px #000;pointer-events:none;border-color:var(--accent2);}
-.chip-mark{display:inline-block;border:2px dashed var(--accent2);border-radius:8px;}
+.lay-chip.dragging{position:fixed;z-index:60;opacity:.92;box-shadow:0 8px 24px #000;pointer-events:none;}
+.chip-mark{display:inline-block;}
 .lay-chip.sel{border-color:var(--blue);color:#7cc0ff;}
 
 /* お知らせと、動画の画面 */
@@ -176,7 +178,7 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--border)
   <label class="row"><input type="checkbox" id="auto-text"> 話した言葉を、字幕に自動で入れる（iPhoneでは開始の音が鳴ります）</label>
  </div>
  <div id="btn-row">
-  <button class="btn hold" id="rec-btn">長押しで録音</button>
+  <button class="btn hold" id="rec-btn">● 録音</button>
   <button class="btn" id="play-all-btn">▶ 全再生</button>
   <button class="btn" id="stop-btn">■ 停止</button>
  </div>
@@ -190,12 +192,13 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--border)
   <input type="file" id="work-file" hidden>
  </div>
  <div id="block-list"></div>
- <div id="empty-hint">ステージのキャラをタップして話者を選び、<br>「長押しで録音」を押しながら話してください</div>
+ <div id="empty-hint">ステージのキャラをタップして話者を選び、「録音」で話してください<br>長押し：押しているあいだ録音　／　ポンと押す：もう一度押すと終了</div>
 </div>
 
 <!-- お絵かきタブ -->
 <div class="tab-pane" id="tab-draw">
- <button class="small-btn active" id="draw-open">✏️ 絵を描く</button>
+ <button class="small-btn active" id="draw-open">✏️ 新しく描く</button>
+ <div class="row wrap" id="drafts"></div>
  <div id="slot-tabs"><button class="small-btn" data-kind="char">🙂 キャラ</button><button class="small-btn" data-kind="bg">🗻 背景</button></div>
  <div class="row wrap" id="samples"></div>
  <div id="slots"></div>
@@ -510,14 +513,17 @@ function frame(){
 // =============================================
 // 音
 // =============================================
-let audioCtx=null,master=null,playMeter=null,micMeter=null,micStream=null;
+let audioCtx=null,master=null,limiter=null,playMeter=null,micMeter=null,micStream=null;
 const meterData=new Uint8Array(128);
 
 function newAudioContext(){
   audioCtx=new(window.AudioContext||window.webkitAudioContext)();
   master=audioCtx.createGain();
   playMeter=audioCtx.createAnalyser(); playMeter.fftSize=256;
-  master.connect(playMeter); master.connect(audioCtx.destination);
+  // 大きすぎるところだけをおさえて、音割れを防ぐ
+  limiter=audioCtx.createDynamicsCompressor();
+  limiter.threshold.value=-8; limiter.knee.value=6; limiter.ratio.value=12; limiter.attack.value=.003; limiter.release.value=.15;
+  master.connect(limiter); limiter.connect(playMeter); limiter.connect(audioCtx.destination);
   micMeter=null;
   if(micStream&&micStream.active) connectMic();
 }
@@ -581,6 +587,7 @@ async function openMic(){
     if(fresh) micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false}}); // 通話用の音の処理を使わない
     await wakeAudio();
     if(fresh||!micMeter) connectMic();
+    if(fresh) await sleep(150); // 開いた直後は音が入らないことがある
     return true;
   }catch(err){
     toast(err.name==='NotAllowedError'?'マイクが許可されていません。\nブラウザの設定で、マイクを許可してください':'マイクが使えませんでした（'+err.message+'）');
@@ -631,17 +638,23 @@ function lateText(session){
 // =============================================
 // 録音（target を渡すと、そのブロックの録り直し）
 // =============================================
-let held=false,preparing=false;
+// 長押し：押しているあいだ録音。ポンと押す：押すたびに開始・終了（短い声を録りやすい）
+let held=false,preparing=false,pressAt=0;
+const TAP_MS=250;
 async function startRec(btn,target){
-  if((rec&&rec.on)||preparing||exporting) return;
+  if(rec&&rec.on){ if(rec.tap) endRec(); return; }
+  if(preparing||exporting) return;
   stopPlay();
-  held=true; preparing=true;
+  held=true; preparing=true; pressAt=performance.now();
+  const label=btn.textContent;
+  btn.textContent='準備中…'; btn.classList.add('preparing');
   const ready=await openMic();
   preparing=false;
+  btn.textContent=label; btn.classList.remove('preparing');
   if(!ready) return;
-  // マイクの許可を待つあいだに指が離れたら、録音を始めない（止まらなくなるため）
-  if(!held){ toast('マイクの準備ができました。\nもう一度、長押しで録音してください'); return; }
-  const s={on:true,btn,label:btn.textContent,target,speaker:target?target.speaker:activeSpeaker(),text:'',chunks:[],clip:null};
+  // マイクの許可を聞かれて時間がたったときは、勝手に始めない
+  if(!held&&performance.now()-pressAt>2500){ toast('マイクの準備ができました。\nもう一度押して録音してください'); return; }
+  const s={on:true,tap:!held,btn,label,target,speaker:target?target.speaker:activeSpeaker(),text:'',chunks:[],clip:null,startAt:performance.now()};
   try{
     s.mr=new MediaRecorder(micStream);
     s.mr.ondataavailable=e=>{ if(e.data.size>0) s.chunks.push(e.data); };
@@ -649,26 +662,38 @@ async function startRec(btn,target){
     s.mr.start();
   }catch(err){ toast('録音を始められませんでした（'+err.message+'）'); return; }
   rec=s;
-  btn.classList.add('recording'); btn.textContent='録音中…';
+  btn.classList.add('recording'); showRecLabel();
+  s.limit=setTimeout(()=>{ if(rec===s) endRec(); },120000); // 止め忘れても2分で終わる
   if(autoText) listen(s);
   updateButtons(); redraw();
 }
+function showRecLabel(){ rec.btn.textContent=rec.tap?'録音中…押して終了':'録音中…'; }
 function stopRec(e){
   held=false;
-  // 録音していないときは何もしない（ここで preventDefault すると、スマホで全部のタップが効かなくなる）
-  if(!rec||!rec.on) return;
+  // 録音していないときや、ポンと押して録音しているときは何もしない
+  // （ここで preventDefault すると、スマホで全部のタップが効かなくなる）
+  if(!rec||!rec.on||rec.tap) return;
   if(e&&e.cancelable) e.preventDefault();
-  rec.on=false;
-  rec.btn.classList.remove('recording'); rec.btn.textContent=rec.label;
-  if(rec.mr.state!=='inactive') rec.mr.stop();
-  if(recognition&&recogOn){ try{recognition.stop();}catch(err){} }
+  if(performance.now()-pressAt<TAP_MS){ rec.tap=true; showRecLabel(); return; }
+  endRec();
+}
+function endRec(){
+  const s=rec;
+  if(!s||!s.on) return;
+  s.on=false; clearTimeout(s.limit);
+  s.btn.classList.remove('recording'); s.btn.textContent=s.label;
   updateButtons(); redraw();
+  // 言い終わりが切れないように、少しだけ長く録る。短すぎると音にならないので、全部で0.8秒は録る
+  setTimeout(()=>{
+    if(s.mr.state!=='inactive') s.mr.stop();
+    if(recognition&&recogOn&&recogFor===s){ try{recognition.stop();}catch(err){} }
+  },Math.max(250,800-(performance.now()-s.startAt)));
 }
 async function finishRec(s){
   clearTimeout(micTimer);
   micTimer=setTimeout(()=>{ if(!(rec&&rec.on)&&!preparing&&!playing) closeMic(); },20000);
   const blob=new Blob(s.chunks,{type:s.mr.mimeType||(s.chunks[0]&&s.chunks[0].type)||''});
-  if(!blob.size){ toast('音が録れませんでした。\nもう少し長く押して録音してください'); return; }
+  if(!blob.size){ toast('音が録れませんでした。もう一度お試しください'); return; }
   const audio={id:'audio:'+Date.now()+':'+Math.random(),type:blob.type,buf:await blob.arrayBuffer(),decoded:null};
   let c=s.target;
   if(c){
@@ -704,14 +729,29 @@ bindHold($('rec-btn'),()=>null);
 // =============================================
 // 再生
 // =============================================
+// 声の大きさをはかって、どのブロックも同じくらいに聞こえる倍率を出す。
+// 一瞬の大きな音や、だまっている所に引っぱられないように、話している所の平均で決める
+function measureVoice(buf){
+  const d=buf.getChannelData(0),n=Math.max(1,Math.floor(buf.sampleRate*.05)),parts=[];
+  let peak=0;
+  for(let i=0;i<d.length;i+=n){
+    const end=Math.min(i+n,d.length); let sum=0;
+    for(let k=i;k<end;k++){ sum+=d[k]*d[k]; const v=Math.abs(d[k]); if(v>peak) peak=v; }
+    parts.push(sum/(end-i));
+  }
+  const sorted=[...parts].sort((a,b)=>a-b),loud=sorted[Math.floor((sorted.length-1)*.9)];
+  const talk=parts.filter(v=>v>=loud*.06&&v<=loud*4);
+  const level=talk.length?Math.sqrt(talk.reduce((a,b)=>a+b,0)/talk.length):0;
+  // 声の前後の無音は再生しない（間の長さは「あとの間」で決められるように）
+  const on=parts.map(v=>v>=Math.max(loud*.004,1e-7)),first=on.indexOf(true),last=on.lastIndexOf(true);
+  const from=first<0?0:Math.max(0,first*.05-.06),to=first<0?buf.duration:Math.min(buf.duration,(last+1)*.05+.1);
+  return {peak,from,length:to-from,boost:peak>.004&&level>0?clamp(.2/level,.6,10):1};
+}
 async function decoded(clip){
   const a=clip.audio;
   if(!a.decoded){
     const buf=await audioCtx.decodeAudioData(a.buf.slice(0));
-    let peak=0;
-    for(let ch=0;ch<buf.numberOfChannels;ch++){ const d=buf.getChannelData(ch); for(let i=0;i<d.length;i++){ const v=Math.abs(d[i]); if(v>peak) peak=v; } }
-    a.peak=peak;
-    a.boost=peak>.004?clamp(.7/peak,1,4):1; // 小さく録れた声は、4倍まで持ち上げる
+    Object.assign(a,measureVoice(buf));
     a.decoded=buf;
   }
   return a.decoded;
@@ -727,7 +767,7 @@ async function playClips(list,all){
     await closeMic();
     if(!p.cancelled) await wakeAudio();
     for(let i=0;i<list.length&&!p.cancelled;i++){
-      const c=list[i],buf=await decoded(c);
+      const c=list[i],buf=await decoded(c),len=c.audio.length;
       if(p.cancelled) break;
       p.clip=c; p.showText=true; updateButtons();
       const src=audioCtx.createBufferSource(),gain=audioCtx.createGain();
@@ -735,8 +775,8 @@ async function playClips(list,all){
       src.connect(gain); gain.connect(master);
       p.gain=gain;
       const ended=new Promise(r=>{ src.onended=r; });
-      src.start();
-      await Promise.race([ended,p.stopped,sleep(buf.duration/c.pitch*1000+1500)]);
+      src.start(0,c.audio.from,len);
+      await Promise.race([ended,p.stopped,sleep(len/c.pitch*1000+1500)]);
       try{src.stop();}catch(e){}
       gain.disconnect();
       // つぎのセリフまでの間。長い間のときは、途中で文字を消す
@@ -765,7 +805,7 @@ function updateButtons(){
   const recording=Boolean(rec&&rec.on);
   $('play-all-btn').disabled=!clips.length||recording;
   $('play-all-btn').classList.toggle('playing',Boolean(playing&&playing.all));
-  $('stop-btn').disabled=!playing;
+  $('stop-btn').disabled=!playing&&!recording;
   $('video-btn').disabled=!clips.length||recording;
   $('clear-btn').disabled=!clips.length||recording;
   document.querySelectorAll('#block-list .clip').forEach(el=>{
@@ -777,7 +817,7 @@ function updateButtons(){
   });
 }
 $('play-all-btn').onclick=()=>playClips([...clips],true);
-$('stop-btn').onclick=stopPlay;
+$('stop-btn').onclick=()=>{ endRec(); stopPlay(); };
 
 // =============================================
 // ブロックの一覧
@@ -804,7 +844,7 @@ function makeBlock(c,i){
     <div class="row">
      <span class="param-lbl">話者</span>
      <select class="who" aria-label="話者"><option value="left">左</option><option value="right">右</option></select>
-     <button class="small-btn hold retake" style="margin-left:auto">🎙 長押しで録り直し</button>
+     <button class="small-btn hold retake" style="margin-left:auto">🎙 録り直し</button>
     </div>
     <div class="row"><span class="param-lbl">音量</span><input type="range" class="vol" min="0" max="1.5" step="0.05"><span class="mono"></span></div>
     <div class="row"><span class="param-lbl">ピッチ</span><input type="range" class="pitch" min="0.5" max="2.5" step="0.05"><span class="mono"></span></div>
@@ -1110,7 +1150,6 @@ function startChip(e,chip,id){
       return y<q.top||(y<=q.bottom&&x<q.left+q.width/2);
     })||null;
     if(mark.parentElement!==row||mark.nextElementSibling!==next) row.insertBefore(mark,next);
-    names.forEach(n=>$('lyr-'+n).parentElement.classList.toggle('over',$('lyr-'+n)===row));
   };
   const move=ev=>{
     if(ev.pointerId!==e.pointerId) return;
@@ -1134,7 +1173,6 @@ function startChip(e,chip,id){
         layers[n]=[...$('lyr-'+n).children].filter(el=>el!==chip).map(el=>el===mark?id:Number(el.dataset.id));
       });
     }
-    names.forEach(n=>$('lyr-'+n).parentElement.classList.remove('over'));
     selectedObjId=id; renderLayout();
   };
   window.addEventListener('pointermove',move);
@@ -1294,20 +1332,44 @@ $('pen-color').oninput=$('pen-size').oninput=showPen;
 
 // ----- 全画面で開く・閉じる -----
 let editTarget=null; // 一覧の絵から開いたとき、もとの絵 {slot,key}
-function openEditor(slot,key){
-  stopPlay();
-  editTarget=slot?{slot,key}:null;
-  if(slot){ // 口ひらきがまだなければ、口とじの絵から描き始める
-    dx.clearRect(0,0,dc.width,dc.height); drawFit(dx,slot[key]||slot.closed,dc.width,dc.height);
-    commitDraw(); draftDone=true;
-  }else if(draftDone&&drawLog.length){ // 描きかけがなければ、まっさらから
-    if(drawLog[drawAt].data.some(v=>v)){ dx.clearRect(0,0,dc.width,dc.height); commitDraw(); draftDone=true; } // 前の絵は⬅️で戻せる
-  }
-  $('editor').hidden=false;
-  showPen();
+let drafts=[];       // 保存しないまま別の絵に移ったときの描きかけ（新しい順に4つまで）
+const isBlank=()=>!dx.getImageData(0,0,dc.width,dc.height).data.some(v=>v);
+// いまの絵と入れかえる前に、保存していない絵は描きかけとして取っておく
+function keepDraft(){
+  if(draftDone||isBlank()) return;
+  drafts.unshift(copyCanvas(dc)); drafts.length=Math.min(drafts.length,4);
+}
+function setDrawing(c,done){
+  dx.clearRect(0,0,dc.width,dc.height);
+  if(c) drawFit(dx,c,dc.width,dc.height);
+  resetDrawLog(); draftDone=done; scheduleSave();
+}
+function showEditor(){ stopPlay(); $('editor').hidden=false; showPen(); }
+function openEditor(slot,key){ // 一覧の絵を描きなおす。口ひらきがまだなければ、口とじの絵から描き始める
+  keepDraft(); editTarget={slot,key};
+  setDrawing(slot[key]||slot.closed,true); showEditor();
+}
+function openNew(){ keepDraft(); editTarget=null; setDrawing(null,true); showEditor(); }
+function openDraft(c){
+  drafts=drafts.filter(x=>x!==c);
+  keepDraft(); editTarget=null;
+  setDrawing(c,false); showEditor();
+}
+// 「続きから」：さっきまでの絵と、描きかけ
+function renderDrafts(){
+  const box=$('drafts'); box.innerHTML='';
+  const add=(c,open,label)=>{
+    const b=document.createElement('button'); b.className='small-btn draft'; b.setAttribute('aria-label',label);
+    const th=document.createElement('canvas'); th.width=th.height=112; drawFit(th.getContext('2d'),c,112,112);
+    b.appendChild(th); b.onclick=open; box.appendChild(b);
+  };
+  if(!isBlank()) add(dc,showEditor,'さっきの絵の続きから描く');
+  drafts.forEach(c=>add(c,()=>openDraft(c),'描きかけの続きから描く'));
+  box.hidden=!box.children.length;
+  if(!box.hidden) box.insertAdjacentHTML('afterbegin','<span>続きから:</span>');
 }
 function closeEditor(){ $('editor').hidden=true; $('save-modal').hidden=true; renderSlots(); }
-$('draw-open').onclick=()=>openEditor();
+$('draw-open').onclick=openNew;
 $('ed-close').onclick=()=>{ const left=!draftDone; closeEditor(); if(left) note('描きかけは残っています'); };
 
 // ----- 保存先を選ぶ -----
@@ -1362,7 +1424,7 @@ function fillKinds(){
 let slotKind='char'; // 一覧に出しているほう
 document.querySelectorAll('[data-kind]').forEach(b=>{ b.onclick=()=>{ slotKind=b.dataset.kind; renderSlots(); }; });
 function renderSlots(){
-  fillKinds();
+  fillKinds(); renderDrafts();
   const bg=slotKind==='bg';
   document.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('active',b.dataset.kind===slotKind));
   $('samples').innerHTML='<span>サンプル:</span>';
@@ -1545,10 +1607,10 @@ async function exportVideo(){
     await wakeAudio();
     const list=[...clips];
     let total=.4+.8;
-    for(const c of list) total+=(await decoded(c)).duration/c.pitch+c.wait;
+    for(const c of list){ await decoded(c); total+=c.audio.length/c.pitch+c.wait; }
     if(navigator.wakeLock) lock=await navigator.wakeLock.request('screen').catch(()=>null);
     dest=audioCtx.createMediaStreamDestination();
-    master.connect(dest);
+    limiter.connect(dest);
     // セリフのない間も音の流れが途切れないように、無音を流し続ける
     hum=audioCtx.createBufferSource();
     hum.buffer=audioCtx.createBuffer(1,audioCtx.sampleRate,audioCtx.sampleRate); hum.loop=true;
@@ -1578,7 +1640,7 @@ async function exportVideo(){
   }finally{
     if(mr&&mr.state!=='inactive') mr.stop();
     if(hum) hum.stop();
-    if(dest) try{master.disconnect(dest);}catch(e){}
+    if(dest) try{limiter.disconnect(dest);}catch(e){}
     if(stream) stream.getTracks().forEach(t=>t.stop());
     if(lock) lock.release().catch(()=>{});
     exporting=null;
@@ -1593,7 +1655,7 @@ $('ex-cancel').onclick=cancelExport;
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden) return;
   if(exporting){ cancelExport(); toast('画面を離れたので、動画づくりを中止しました'); }
-  stopRec();
+  endRec();
   if(!exporting&&!playing) closeMic();
   saveNow();
 });
@@ -1666,7 +1728,7 @@ function canvasUrl(c){ // キャラの絵は描きかえずに差しかえるの
 function scheduleSave(){ clearTimeout(saveTimer); saveTimer=setTimeout(saveNow,400); }
 function makeState(){
   return {
-    bgColor,displayMode,autoText,stageObjs,layers,nextId,speakerObjId,draft:dc.toDataURL(),draftDone,
+    bgColor,displayMode,autoText,stageObjs,layers,nextId,speakerObjId,draft:dc.toDataURL(),draftDone,drafts:drafts.map(canvasUrl),
     clips:clips.map(({audio,...c})=>({...c,audioId:audio.id})),
     slots:slots.map(s=>({id:s.id,name:s.name,kind:s.kind,place:s.place,closed:canvasUrl(s.closed),open:canvasUrl(s.open)}))
   };
@@ -1701,9 +1763,10 @@ function loadCanvas(url){
 async function applyState(state,audios){
   const loaded=await Promise.all(state.slots.map(async s=>({...s,closed:await loadCanvas(s.closed),open:s.open?await loadCanvas(s.open):null})));
   const draft=await loadCanvas(state.draft);
+  const kept=await Promise.all((state.drafts||[]).map(loadCanvas));
   ({bgColor,displayMode,stageObjs,layers,nextId,speakerObjId}=state);
   autoText=state.autoText!==false;
-  draftDone=Boolean(state.draftDone);
+  draftDone=Boolean(state.draftDone); drafts=kept; editTarget=null;
   selectedObjId=null;
   slots=loaded; dx.clearRect(0,0,dc.width,dc.height); drawFit(dx,draft,dc.width,dc.height); resetDrawLog();
   clips=state.clips.filter(c=>audios.has(c.audioId)).map(({audioId,...c})=>({...c,audio:{id:audioId,...audios.get(audioId),decoded:null,boost:1}}));
@@ -1728,7 +1791,7 @@ $('work-open').onclick=()=>{ stopPlay(); $('work-file').click(); };
 $('work-file').onchange=async e=>{
   const file=e.target.files[0]; e.target.value='';
   if(!file) return;
-  const back=remember(),old={bgColor,displayMode,nextId,draft:copyCanvas(dc)};
+  const back=remember(),old={bgColor,displayMode,nextId,draft:copyCanvas(dc),draftDone,drafts};
   try{
     const data=JSON.parse(await file.text());
     if(data.app!=='manzai-maker') throw new Error('ちがう種類のファイル');
@@ -1736,7 +1799,7 @@ $('work-file').onchange=async e=>{
     await applyState(data.state,audios);
     renderAll();
     toast('作業を開きました',()=>{
-      ({bgColor,displayMode}=old); nextId=Math.max(nextId,old.nextId);
+      ({bgColor,displayMode,draftDone,drafts}=old); nextId=Math.max(nextId,old.nextId);
       dx.clearRect(0,0,dc.width,dc.height); dx.drawImage(old.draft,0,0); resetDrawLog();
       back();
     });
