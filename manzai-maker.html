@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>漫才メーカー v13</title>
 <meta name="description" content="録音した声に字幕や吹き出しをつけて、キャラクターの掛け合いを再生できるツール">
-<meta name="updated" content="2026-04-21">
+<meta name="updated" content="2026-12-03">
 <style>
 :root{--bg:#111;--panel:#1a1a1a;--panel2:#252525;--accent:#ff4757;--accent2:#ffa502;--green:#2ed573;--blue:#1e90ff;--text:#f1f2f6;--sub:#a4b0be;--border:#333;}
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -16,7 +16,7 @@ body{background:var(--bg);font-family:'Hiragino Kaku Gothic ProN','Meiryo',sans-
 #stage-wrap{background:#000;display:flex;justify-content:center;align-items:center;padding:6px 6px 3px;flex-shrink:0;}
 #stage{width:100%;max-width:680px;aspect-ratio:16/9;position:relative;overflow:hidden;background:#fff;box-shadow:0 4px 20px rgba(0,0,0,.6);border-radius:4px;}
 .bubble{position:absolute;background:rgba(255,255,255,.93);border:2px solid #222;border-radius:10px;padding:5px 8px;font-size:clamp(9px,2vw,15px);font-weight:800;max-width:32%;word-break:break-all;display:none;box-shadow:2px 2px 0 #222;z-index:20;}
-.bubble::after{content:’’;position:absolute;bottom:-9px;border:5px solid transparent;border-top-color:#222;}
+.bubble::after{content:'';position:absolute;bottom:-9px;border:5px solid transparent;border-top-color:#222;}
 #bub-l{left:4%;}#bub-l::after{left:15px;}
 #bub-r{right:4%;text-align:right;}#bub-r::after{right:15px;}
 #caption{position:absolute;bottom:5%;width:92%;left:4%;text-align:center;font-size:clamp(12px,3.5vw,32px);font-weight:900;line-height:1.2;color:#fff;-webkit-text-stroke:3px #000;paint-order:stroke fill;z-index:30;pointer-events:none;word-break:break-all;}
@@ -46,7 +46,7 @@ body{background:var(--bg);font-family:'Hiragino Kaku Gothic ProN','Meiryo',sans-
 .btn-row{display:flex;gap:8px;}
 .btn{flex:1;padding:12px 6px;font-size:14px;font-weight:800;border-radius:10px;border:none;cursor:pointer;transition:transform .1s;user-select:none;-webkit-tap-highlight-color:transparent;color:#fff;}
 .btn:active{transform:scale(.96);}
-#rec-btn{background:var(--accent)!important;color:#fff!important;}
+#rec-btn{-webkit-touch-callout:none;-webkit-user-select:none;touch-action:none;background:var(--accent)!important;color:#fff!important;}
 #rec-btn.recording{background:#fff!important;color:#000!important;}
 #play-all-btn{background:var(--green)!important;color:#000!important;display:none;}
 #stop-btn{background:var(--accent2)!important;color:#000!important;display:none;}
@@ -54,8 +54,9 @@ body{background:var(--bg);font-family:'Hiragino Kaku Gothic ProN','Meiryo',sans-
 .clip.active-clip{border-left-color:var(--green);}
 .clip-top{display:flex;align-items:center;gap:8px;}
 .play-btn{background:var(--green);color:#000;border:none;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap;}
-.clip-text{flex:1;background:#2a2a2a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:13px;}
+.clip-text{flex:1;min-width:0;background:#2a2a2a;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:13px;}
 .del-btn{background:transparent;border:1px solid #555;color:#888;border-radius:6px;padding:4px 8px;font-size:13px;cursor:pointer;flex-shrink:0;}
+.del-btn.confirming{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700;}
 .clip-params{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--border);padding-top:8px;}
 .param-row{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub);}
 .param-row input[type=range]{flex:1;cursor:pointer;accent-color:var(--accent);}
@@ -80,7 +81,7 @@ body{background:var(--bg);font-family:'Hiragino Kaku Gothic ProN','Meiryo',sans-
 /* 配置タブ */
 #tab-layout{padding:10px 12px;gap:10px;}
 .layout-sw{background:#000;display:flex;justify-content:center;flex-shrink:0;}
-#layout-canvas{display:block;border-radius:4px;}
+#layout-canvas{display:block;border-radius:4px;touch-action:none;cursor:grab;}
 .layer-panel{background:var(--panel);border-radius:10px;border:1px solid var(--border);padding:10px;display:flex;flex-direction:column;gap:6px;}
 .layer-row{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);}
 .layer-row:last-child{border-bottom:none;}
@@ -267,6 +268,12 @@ function hideBubbles(){
 // =============================================
 // LIP SYNC (SVG mouth via data-mouth attr)
 // =============================================
+// 絵の変換は重いので、1枚につき1回だけにする（録音中の動きが重くなるのを防ぐ）
+const urlCache=new WeakMap();
+function canvasUrl(c){
+  if(!urlCache.has(c)) urlCache.set(c,c.toDataURL());
+  return urlCache.get(c);
+}
 function lipLoop(){
   if(!analyser) return;
   analyser.getByteFrequencyData(dataArr);
@@ -283,7 +290,7 @@ function lipLoop(){
     if(!slot) return;
     // 口開閉スロットが設定されていれば切り替え
     const useOpen=isActive&&doOpen&&slot.canvasOpen;
-    const src=(useOpen?slot.canvasOpen:slot.canvas).toDataURL();
+    const src=canvasUrl(useOpen?slot.canvasOpen:slot.canvas);
     const img=el.querySelector('img');
     if(img&&img.src!==src) img.src=src;
   });
@@ -299,15 +306,18 @@ async function ensureAudio(){
     return null;
   }
   try{
-    if(!globalStream||!globalStream.active) globalStream=await navigator.mediaDevices.getUserMedia({audio:true});
+    const isNewStream=!globalStream||!globalStream.active;
+    if(isNewStream) globalStream=await navigator.mediaDevices.getUserMedia({audio:true});
     if(!audioCtx||audioCtx.state==='closed') audioCtx=new(window.AudioContext||window.webkitAudioContext)();
     if(audioCtx.state==='suspended') await audioCtx.resume();
     if(!analyser){
       analyser=audioCtx.createAnalyser();
-      audioCtx.createMediaStreamSource(globalStream).connect(analyser);
       analyser.fftSize=256;
       dataArr=new Uint8Array(analyser.frequencyBinCount);
+      audioCtx.createMediaStreamSource(globalStream).connect(analyser);
       lipLoop();
+    }else if(isNewStream){
+      audioCtx.createMediaStreamSource(globalStream).connect(analyser);
     }
     return globalStream;
   }catch(err){
@@ -348,11 +358,17 @@ function initRecog(){
 // =============================================
 // RECORDING
 // =============================================
+let recHeld=false,recPreparing=false; // ボタンを押しているか / マイクの準備中か
 const startRec=async(e)=>{
   if(e) e.preventDefault();
-  if(isRec) return;
+  if(isRec||recPreparing) return;
+  stopAll();
+  recHeld=true; recPreparing=true;
   const stream=await ensureAudio();
+  recPreparing=false;
   if(!stream) return;
+  // マイクの許可を待つあいだに指が離れたら、録音を始めない（止まらなくなるため）
+  if(!recHeld){ toast('マイクの準備ができました。\nもう一度、長押しで録音してください'); return; }
   chunks=[]; isRec=true;
   const rb=document.getElementById('rec-btn');
   rb.classList.add('recording'); rb.textContent='録音中…';
@@ -370,8 +386,10 @@ const startRec=async(e)=>{
   if(recognition&&!recogActive){ try{recognition.start();}catch(e){} }
 };
 const stopRec=(e)=>{
-  if(e) e.preventDefault();
+  recHeld=false;
+  // 録音していないときは何もしない（ここで preventDefault すると、スマホで全部のタップが効かなくなる）
   if(!isRec) return;
+  if(e&&e.cancelable) e.preventDefault();
   isRec=false;
   const rb=document.getElementById('rec-btn');
   rb.classList.remove('recording'); rb.textContent='長押しで録音';
@@ -384,8 +402,9 @@ const stopRec=(e)=>{
 // CLIP
 // =============================================
 function createClip(){
-  if(chunks.length===0) return;
-  const blob=new Blob(chunks,{type:'audio/webm'});
+  if(chunks.length===0){ toast('音が録れませんでした。\nもう少し長く押して録音してください'); return; }
+  // 録音の形式はブラウザによってちがう（iPhoneはmp4）ので、実際の形式を使う
+  const blob=new Blob(chunks,{type:mediaRecorder.mimeType||chunks[0].type});
   const url=URL.createObjectURL(blob);
   const text=window._lastTranscript||document.getElementById('caption').textContent||'（無言）'; window._lastTranscript='';
   const sp=activeSpeaker;
@@ -425,7 +444,14 @@ function createClip(){
   div.querySelector('.pitch-r').oninput=function(){div.querySelector('.pitch-v').textContent=parseFloat(this.value).toFixed(2);};
   div.querySelector('.vol-r').oninput=function(){div.querySelector('.vol-v').textContent=parseFloat(this.value).toFixed(2);};
   div.querySelector('.play-btn').onclick=()=>playSingle(div);
-  div.querySelector('.del-btn').onclick=()=>{ if(confirm('消すゆ🥺？')){stopAll();div.remove();updatePAB();} };
+  // 録音は作り直せないので、2回押したら消す（確認ダイアログはブラウザに止められることがある）
+  const del=div.querySelector('.del-btn');
+  let delTimer;
+  del.onclick=()=>{
+    if(del.classList.contains('confirming')){ clearTimeout(delTimer); stopAll(); div.remove(); URL.revokeObjectURL(url); updatePAB(); return; }
+    del.classList.add('confirming'); del.textContent='消す？';
+    delTimer=setTimeout(()=>{ del.classList.remove('confirming'); del.textContent='✕'; },3000);
+  };
   document.getElementById('block-list').prepend(div);
   updatePAB();
 }
@@ -490,6 +516,7 @@ rb.addEventListener('mousedown',startRec);
 rb.addEventListener('touchstart',startRec,{passive:false});
 window.addEventListener('mouseup',stopRec);
 window.addEventListener('touchend',stopRec);
+window.addEventListener('touchcancel',stopRec);
 
 // =============================================
 // DRAW TAB
@@ -688,7 +715,7 @@ function renderStageObjs(){
         opacity:activeSpeakerObjId===obj.id?1:0.7
       });
       const img=document.createElement('img');
-      img.src=slot.canvas.toDataURL();
+      img.src=canvasUrl(slot.canvas);
       img.style.cssText='width:100%;height:100%;object-fit:contain;pointer-events:none;';
       img.dataset.slot=slot.id;
       el.appendChild(img);
@@ -733,6 +760,35 @@ function renderLayoutCanvas(){
     });
   });
 }
+// 配置の画面で、キャラを直接さわって動かす
+(()=>{
+  const canvas=document.getElementById('layout-canvas');
+  let drag=null;
+  const pos=e=>{ const b=canvas.getBoundingClientRect(); return {x:(e.clientX-b.left)/b.width*100,y:(e.clientY-b.top)/b.height*100}; };
+  const hit=p=>{
+    const ids=[...layers.back,...layers.mid,...layers.front].reverse(); // 手前にあるものから探す
+    return ids.map(id=>stageObjs.find(o=>o.id===id)).find(o=>{
+      if(!o) return false;
+      const h=o.scale*16/9; // 大きさは横幅が基準なので、縦の%に直す
+      return Math.abs(p.x-o.x)<=o.scale/2&&p.y<=o.y&&p.y>=o.y-h;
+    });
+  };
+  canvas.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary) return;
+    const p=pos(e),obj=hit(p);
+    if(!obj) return;
+    selectedObjId=obj.id;
+    drag={obj,dx:obj.x-p.x,dy:obj.y-p.y};
+    updatePosCtrl(); renderLayerChips(); renderLayoutCanvas();
+  });
+  window.addEventListener('pointermove',e=>{
+    if(!drag||!e.isPrimary) return;
+    const p=pos(e),clamp=v=>Math.round(Math.max(0,Math.min(100,v)));
+    drag.obj.x=clamp(p.x+drag.dx); drag.obj.y=clamp(p.y+drag.dy);
+    updatePosCtrl(); renderLayoutCanvas(); renderStageObjs();
+  });
+  ['pointerup','pointercancel'].forEach(t=>window.addEventListener(t,()=>{ drag=null; }));
+})();
 function renderLayerChips(){
   ['back','mid','front'].forEach(lyr=>{
     const el=document.getElementById('lyr-'+lyr); el.innerHTML='';

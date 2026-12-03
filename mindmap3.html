@@ -138,7 +138,7 @@
             top: calc(1rem + env(safe-area-inset-top));
             left: 50%;
             transform: translateX(-50%);
-            z-index: 25000;
+            z-index: 32000;
             pointer-events: none;
             white-space: nowrap;
             padding: 0.5rem 1rem;
@@ -172,6 +172,42 @@
         #stampPanel button:hover { background: #e5e7eb; }
         /* 文字の入力らんは、スマホのキーボードに隠れないよう画面の上に出す */
         #textPanel { top: calc(1rem + env(safe-area-inset-top)); }
+        #saveDialog {
+            position: fixed;
+            inset: 0;
+            z-index: 31000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.45);
+        }
+        #saveDialog[hidden] { display: none; }
+        #saveDialog > div { background: white; border-radius: 1.25rem; padding: 1rem; width: 92%; max-width: 420px; }
+        /* 保存する範囲：下に全体、上に切り取ったあとの画像を重ねる */
+        #cropBox { position: relative; width: fit-content; margin: 1rem auto 0.75rem; user-select: none; }
+        #cropBase { display: block; max-width: 100%; max-height: 42vh; }
+        #cropShade { position: absolute; inset: 0; overflow: hidden; }
+        #cropHole { position: absolute; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.5); }
+        #cropFrame { position: absolute; outline: 2px solid #3b82f6; }
+        #savePreview {
+            display: block;
+            width: 100%;
+            height: 100%;
+            -webkit-touch-callout: default;
+            -webkit-user-select: auto;
+            user-select: auto;
+        }
+        #cropFrame.dragging #savePreview { visibility: hidden; }
+        .crop-handle { position: absolute; width: 36px; height: 36px; margin: -18px; touch-action: none; }
+        .crop-handle::after {
+            content: '';
+            position: absolute;
+            inset: 12px;
+            background: white;
+            border: 2px solid #3b82f6;
+            border-radius: 3px;
+        }
+        #saveName { flex: 1; min-width: 0; font-size: 16px; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.75rem; user-select: text; -webkit-user-select: text; }
         #textInput {
             width: 100%;
             font-size: 16px;
@@ -259,6 +295,28 @@
 
     <div id="angleLabel" hidden></div>
     <div id="toast" role="status"></div>
+    <div id="saveDialog" role="dialog" aria-modal="true" aria-labelledby="saveTitle" hidden>
+        <div>
+            <p id="saveTitle" class="font-bold">この画像を保存しますか？</p>
+            <div id="cropBox">
+                <img id="cropBase" alt="" draggable="false">
+                <div id="cropShade"><div id="cropHole"></div></div>
+                <div id="cropFrame"><img id="savePreview" alt="保存する画像" draggable="false"></div>
+            </div>
+            <div class="flex items-center justify-center gap-3 text-xs text-gray-500 mb-3">
+                <span>枠をドラッグで範囲を変更</span>
+                <span id="cropSize" class="font-bold text-gray-700"></span>
+                <button id="cropResetBtn" class="underline disabled:opacity-40">全体に戻す</button>
+            </div>
+            <label class="flex items-center gap-2 text-sm">名前 <input type="text" id="saveName" autocomplete="off"> .png</label>
+            <p id="savePlace" class="text-xs text-gray-500 mt-2"></p>
+            <div class="flex justify-end gap-2 mt-3">
+                <button id="saveCancelBtn" class="btn btn-white">やめる</button>
+                <button id="saveOkBtn" class="btn btn-green">保存する</button>
+            </div>
+        </div>
+    </div>
+
     <div id="stampPanel" class="panel" hidden></div>
 
     <div id="textPanel" class="panel" hidden>
@@ -314,6 +372,10 @@
         <button id="saveBtn" class="btn btn-green">
             <span>💾</span> 保存
         </button>
+        <!-- スマホだけに出る。四角から上に矢印が出る、おなじみのシェアの形 -->
+        <button id="shareBtn" class="btn btn-white" title="シェア" aria-label="シェア" hidden>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 6.5 12 2.5l4 4M8 10H5.5v11h13V10H16"/></svg>
+        </button>
     </div>
 
     <script>
@@ -339,6 +401,7 @@
         const textCancelBtn = document.getElementById('textCancelBtn');
         const textDeleteBtn = document.getElementById('textDeleteBtn');
         const angleLabel = document.getElementById('angleLabel');
+        const saveDialog = document.getElementById('saveDialog');
         const loadingText = document.getElementById('loadingText');
         const loadingOverlay = document.getElementById('loading-overlay');
 
@@ -581,7 +644,7 @@
 
         window.addEventListener('keydown', (e) => {
             // 文字入力中の矢印キーはカーソル移動に使う
-            if (e.target === textInput) return;
+            if (e.target === textInput || !saveDialog.hidden) return;
             if (e.key === 'ArrowLeft') undo();
             else if (e.key === 'ArrowRight') redo();
             else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNode) {
@@ -1269,55 +1332,250 @@
             };
         }
 
-        saveBtn.addEventListener('click', async () => {
+        // ===== 保存の確認（名前と保存先） =====
+        const saveName = document.getElementById('saveName');
+        const savePreview = document.getElementById('savePreview');
+        let saveBlob = null; // 切り取ったあとの画像（作っている途中は、できあがりを待つ約束）
+
+        // ----- 保存する範囲（キャンバスサイズ） -----
+        const cropBase = document.getElementById('cropBase');
+        const cropFrame = document.getElementById('cropFrame');
+        const cropHole = document.getElementById('cropHole');
+        const cropResetBtn = document.getElementById('cropResetBtn');
+        const CROP_MIN = 40;
+        let fullImage = null;                    // 全体を描いた canvas
+        let crop = { l: 0, t: 0, r: 0, b: 0 };   // 残す範囲（左・上・右・下）
+
+        function toPng(source) {
+            return new Promise((resolve, reject) => {
+                source.toBlob(b => b ? resolve(b) : reject(new Error('画像を作れませんでした')), 'image/png');
+            });
+        }
+        function setImageUrl(img, blob) {
+            if (img.src) URL.revokeObjectURL(img.src);
+            if (blob) img.src = URL.createObjectURL(blob);
+            else img.removeAttribute('src');
+        }
+
+        function showCrop() {
+            const w = fullImage.width, h = fullImage.height;
+            const box = {
+                left: crop.l / w * 100 + '%', top: crop.t / h * 100 + '%',
+                width: (crop.r - crop.l) / w * 100 + '%', height: (crop.b - crop.t) / h * 100 + '%'
+            };
+            Object.assign(cropFrame.style, box);
+            Object.assign(cropHole.style, box);
+            document.getElementById('cropSize').textContent = `${crop.r - crop.l} × ${crop.b - crop.t}`;
+            cropResetBtn.disabled = crop.r - crop.l === w && crop.b - crop.t === h;
+        }
+
+        // 決まった範囲で画像を作り直す
+        async function applyCrop() {
+            const piece = document.createElement('canvas');
+            piece.width = crop.r - crop.l;
+            piece.height = crop.b - crop.t;
+            piece.getContext('2d').drawImage(fullImage, -crop.l, -crop.t);
+            const making = saveBlob = toPng(piece);
+            const blob = await making;
+            if (saveBlob !== making) return; // 作っているあいだに、また範囲が変わった
+            setImageUrl(savePreview, blob);
+            await savePreview.decode().catch(() => {});
+            if (saveBlob === making) cropFrame.classList.remove('dragging');
+        }
+
+        // 四隅と辺のつまみ（x, y は -1:左/上  0:まんなか  1:右/下）
+        [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]].forEach(([x, y]) => {
+            const h = document.createElement('div');
+            h.className = 'crop-handle';
+            h.style.left = (x + 1) * 50 + '%';
+            h.style.top = (y + 1) * 50 + '%';
+            h.style.cursor = !x ? 'ns-resize' : !y ? 'ew-resize' : x === y ? 'nwse-resize' : 'nesw-resize';
+            h.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0 || !e.isPrimary) return;
+                e.preventDefault();
+                const from = { ...crop };
+                const scale = fullImage.width / cropBase.getBoundingClientRect().width;
+                const limit = (v, min, max) => Math.round(Math.min(max, Math.max(min, v)));
+                cropFrame.classList.add('dragging');
+                const onMove = (ev) => {
+                    if (ev.pointerId !== e.pointerId) return;
+                    const dx = (ev.clientX - e.clientX) * scale, dy = (ev.clientY - e.clientY) * scale;
+                    if (x < 0) crop.l = limit(from.l + dx, 0, crop.r - CROP_MIN);
+                    if (x > 0) crop.r = limit(from.r + dx, crop.l + CROP_MIN, fullImage.width);
+                    if (y < 0) crop.t = limit(from.t + dy, 0, crop.b - CROP_MIN);
+                    if (y > 0) crop.b = limit(from.b + dy, crop.t + CROP_MIN, fullImage.height);
+                    showCrop();
+                };
+                const onEnd = (ev) => {
+                    if (ev.pointerId !== e.pointerId) return;
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onEnd);
+                    window.removeEventListener('pointercancel', onEnd);
+                    if (fullImage) applyCrop().catch(cropFailed);
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onEnd);
+                window.addEventListener('pointercancel', onEnd);
+            });
+            cropFrame.appendChild(h);
+        });
+
+        function cropFailed(err) {
+            console.error(err);
+            showToast('画像を作れませんでした');
+        }
+        function resetCrop() {
+            crop = { l: 0, t: 0, r: fullImage.width, b: fullImage.height };
+            showCrop();
+            return applyCrop();
+        }
+        cropResetBtn.addEventListener('click', () => resetCrop().catch(cropFailed));
+
+        // パソコンは保存先を選ぶ。iPhoneはWebページから写真に直接入れられないので、画像の長押しで入れてもらう
+        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const isAndroid = /Android/.test(navigator.userAgent);
+        const shareBtn = document.getElementById('shareBtn');
+        function canShareImage() {
+            const sample = new File([''], 'a.png', { type: 'image/png' });
+            return (isIOS || isAndroid) && Boolean(navigator.canShare && navigator.canShare({ files: [sample] }));
+        }
+        shareBtn.hidden = !canShareImage();
+
+        function saveMethod() {
+            if (isAndroid) return 'android'; // ダウンロードした画像は写真アプリにも出る
+            if (!isIOS && window.showSaveFilePicker) return 'picker';
+            if (isIOS) return 'ios';
+            return 'download';
+        }
+
+        function defaultName() {
+            const d = new Date();
+            return 'mindmap_' + (d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate());
+        }
+
+        async function openSaveDialog(image) {
+            fullImage = image;
+            await resetCrop();
+            setImageUrl(cropBase, await saveBlob);
+            saveName.value = '';
+            saveName.placeholder = defaultName(); // 空のまま保存すると、この名前になる
+            document.getElementById('savePlace').textContent = {
+                picker: '「保存する」を押すと、保存先を選べます。',
+                ios: '画像を長押しして「“写真”に保存」を選ぶと、カメラロールに入ります。「保存する」を押すと、ファイルアプリのダウンロードに入ります。',
+                android: '保存先：ダウンロード（写真アプリやギャラリーから見られます）',
+                download: '保存先：ブラウザのダウンロード先のフォルダ。毎回選びたいときは、ブラウザの設定で「ファイルごとに保存先を確認する」をオンにしてください。'
+            }[saveMethod()];
+            saveDialog.hidden = false;
+        }
+        function closeSaveDialog() {
+            saveDialog.hidden = true;
+            setImageUrl(savePreview, null);
+            setImageUrl(cropBase, null);
+            saveBlob = null;
+            fullImage = null;
+        }
+
+        document.getElementById('saveCancelBtn').addEventListener('click', closeSaveDialog);
+        document.getElementById('saveOkBtn').addEventListener('click', async () => {
+            // ファイル名に使えない記号は _ にする
+            const name = (saveName.value.trim().replace(/[\\/:*?"<>|]/g, '_') || saveName.placeholder) + '.png';
+            try {
+                const blob = await saveBlob;
+                if (saveMethod() === 'picker') {
+                    const handle = await window.showSaveFilePicker({
+                        suggestedName: name,
+                        types: [{ description: 'PNG画像', accept: { 'image/png': ['.png'] } }]
+                    });
+                    const file = await handle.createWritable();
+                    await file.write(blob);
+                    await file.close();
+                    showToast(`${handle.name} を保存しました`);
+                } else {
+                    const link = document.createElement('a');
+                    link.download = name;
+                    link.href = URL.createObjectURL(blob);
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+                    showToast(`${name} をダウンロードしました`);
+                }
+                closeSaveDialog();
+            } catch (err) {
+                if (err.name === 'AbortError') return; // 保存先を選ぶ画面でやめたときは、確認画面に戻る
+                console.error(err);
+                showToast('保存できませんでした。もう一度お試しください');
+            }
+        });
+
+        // いま見えている内容を1枚の画像にする
+        function renderImage() {
+            const exportCanvas = document.createElement('canvas');
+            exportCanvas.width = canvas.width;
+            exportCanvas.height = canvas.height;
+            const exCtx = exportCanvas.getContext('2d');
+            
+            exCtx.fillStyle = '#e5e7eb';
+            exCtx.fillRect(0,0,exportCanvas.width, exportCanvas.height);
+            
+            // [FIX3] z-index順にソートして描くゆ！
+            const nodes = Array.from(document.querySelectorAll('.image-node'));
+            nodes.sort((a, b) => (parseInt(a.style.zIndex) || 0) - (parseInt(b.style.zIndex) || 0));
+
+            for (let node of nodes) {
+                const img = node.querySelector('img');
+                const x = parseInt(node.style.left);
+                const y = parseInt(node.style.top);
+                const w = node.offsetWidth;
+                const h = node.offsetHeight;
+                const rotStr = node.style.transform;
+                const match = rotStr.match(/rotate\((.+?)deg\)/);
+                const angle = match ? parseFloat(match[1]) : 0;
+                
+                exCtx.save();
+                exCtx.translate(x + w/2, y + h/2);
+                exCtx.rotate(angle * Math.PI / 180);
+                exCtx.drawImage(img, -w/2, -h/2, w, h);
+                exCtx.restore();
+            }
+
+            exCtx.drawImage(canvas, 0, 0);
+
+            return exportCanvas;
+        }
+
+        saveBtn.addEventListener('click', () => {
             loadingText.textContent = '保存画像を作成中です...';
             loadingOverlay.style.display = 'flex';
-            
             setTimeout(async () => {
                 try {
-                    const exportCanvas = document.createElement('canvas');
-                    exportCanvas.width = canvas.width;
-                    exportCanvas.height = canvas.height;
-                    const exCtx = exportCanvas.getContext('2d');
-                    
-                    exCtx.fillStyle = '#e5e7eb';
-                    exCtx.fillRect(0,0,exportCanvas.width, exportCanvas.height);
-                    
-                    // [FIX3] z-index順にソートして描くゆ！
-                    const nodes = Array.from(document.querySelectorAll('.image-node'));
-                    nodes.sort((a, b) => (parseInt(a.style.zIndex) || 0) - (parseInt(b.style.zIndex) || 0));
-
-                    for (let node of nodes) {
-                        const img = node.querySelector('img');
-                        const x = parseInt(node.style.left);
-                        const y = parseInt(node.style.top);
-                        const w = node.offsetWidth;
-                        const h = node.offsetHeight;
-                        const rotStr = node.style.transform;
-                        const match = rotStr.match(/rotate\((.+?)deg\)/);
-                        const angle = match ? parseFloat(match[1]) : 0;
-                        
-                        exCtx.save();
-                        exCtx.translate(x + w/2, y + h/2);
-                        exCtx.rotate(angle * Math.PI / 180);
-                        exCtx.drawImage(img, -w/2, -h/2, w, h);
-                        exCtx.restore();
-                    }
-
-                    exCtx.drawImage(canvas, 0, 0);
-
-                    const dataUrl = exportCanvas.toDataURL('image/png');
-                    const link = document.createElement('a');
-                    link.download = `mindmap_${Date.now()}.png`;
-                    link.href = dataUrl;
-                    link.click();
+                    await openSaveDialog(renderImage());
                 } catch (err) {
                     console.error(err);
-                    alert('保存に失敗しました。画像が多すぎるか、メモリが不足している可能性があります。');
+                    showToast('画像を作れませんでした。画像が多すぎる可能性があります');
                 } finally {
                     loadingOverlay.style.display = 'none';
                 }
             }, 100);
+        });
+
+        // 画像づくりに時間がかかると、ブラウザがシェア画面を止めることがある。
+        // そのときは作った画像を取っておき、もう一度押されたらすぐ出す
+        let readyShare = null;
+        shareBtn.addEventListener('click', async () => {
+            try {
+                const now = historyStack[historyIndex];
+                if (!readyShare || readyShare.entry !== now) readyShare = { entry: now, blob: await toPng(renderImage()) };
+                await navigator.share({ files: [new File([readyShare.blob], defaultName() + '.png', { type: 'image/png' })] });
+                readyShare = null;
+            } catch (err) {
+                if (err.name === 'NotAllowedError') {
+                    showToast('準備ができました。もう一度シェアを押してください');
+                    return;
+                }
+                readyShare = null;
+                if (err.name === 'AbortError') return; // シェア画面を閉じただけ
+                console.error(err);
+                showToast('シェアできませんでした');
+            }
         });
     </script>
 </body>
