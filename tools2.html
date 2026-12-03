@@ -285,60 +285,52 @@
                     return;
                 }
 
-                // 🔥 HOT：一番上にピックアップするファイル（元の場所にも残るゆ）
-                HOT_FILES.forEach(hot => {
-                    const f = htmlFiles.find(x => x.name === hot);
-                    if (f) linkContainer.appendChild(makeHotCard(f.name, `https://${user}.github.io/${repo}/${f.name}`));
-                });
-                if (HOT_FILES.some(h => htmlFiles.find(x => x.name === h))) {
-                    const hr = document.createElement('hr');
-                    hr.className = 'border-0 border-t border-gray-200 my-1';
-                    linkContainer.appendChild(hr);
-                }
+                const pagesUrl = name => `https://${user}.github.io/${repo}/${name}`;
+                const infos = await Promise.all(htmlFiles.map(f => loadInfo(pagesUrl(f.name))));
 
-                const allStems = new Set(htmlFiles.map(f => f.name.replace(/\.html$/i, '')));
+                // 名前が同じで番号ちがいのものをまとめる（番号なしは0番あつかい）
                 const groups = {};
-                const singles = [];
-
-                htmlFiles.forEach(file => {
-                    const pagesUrl = `https://${user}.github.io/${repo}/${file.name}`;
+                htmlFiles.forEach((file, i) => {
                     const stem = file.name.replace(/\.html$/i, '');
                     const parsed = parseSerialName(file.name);
-
-                    if (parsed && parsed.base !== '') {
-                        if (!groups[parsed.base]) groups[parsed.base] = [];
-                        groups[parsed.base].push({ name: file.name, num: parsed.num, url: pagesUrl });
-                    } else {
-                        const hasNumberedSibling = [...allStems].some(s => {
-                            const m = s.match(/^(.*?)(\d+)$/);
-                            return m && m[1] === stem;
-                        });
-                        if (hasNumberedSibling) {
-                            if (!groups[stem]) groups[stem] = [];
-                            groups[stem].push({ name: file.name, num: 0, url: pagesUrl });
-                        } else {
-                            singles.push({ name: file.name, url: pagesUrl });
-                        }
-                    }
+                    const isSerial = parsed && parsed.base !== '';
+                    const base = isSerial ? parsed.base : stem;
+                    if (!groups[base]) groups[base] = [];
+                    groups[base].push({
+                        name: file.name,
+                        num: isSerial ? parsed.num : 0,
+                        url: pagesUrl(file.name),
+                        ...infos[i]
+                    });
                 });
 
-                const trueGroups = {};
-                Object.entries(groups).forEach(([base, items]) => {
-                    if (items.length >= 2) {
-                        trueGroups[base] = items;
-                    } else {
-                        singles.push(...items);
-                    }
+                // 最新はまんなか、それより古いものは「これまでのバージョン」へ
+                // HOTは固定表示と同じ。上に出しても、元の場所にも残す
+                const latest = [];
+                const past = [];
+                Object.keys(groups).sort((a, b) => a.localeCompare(b)).forEach(base => {
+                    const items = groups[base].sort((a, b) => b.num - a.num);
+                    const newest = items[0];
+                    const older = newest.isOld ? items : items.slice(1);
+                    if (!newest.isOld) latest.push(newest);
+                    if (older.length > 0) past.push([base, older]);
                 });
 
-                singles.sort((a, b) => a.name.localeCompare(b.name)).forEach(f => {
-                    linkContainer.appendChild(makeSingleCard(f.name, f.url));
-                });
+                const all = Object.values(groups).flat();
+                const hot = HOT_FILES.map(name => all.find(f => f.name === name)).filter(Boolean);
 
-                Object.entries(trueGroups).forEach(([base, items]) => {
-                    items.sort((a, b) => b.num - a.num);
-                    linkContainer.appendChild(makeGroupCard(base, items));
-                });
+                hot.forEach(f => linkContainer.appendChild(makeHotCard(f)));
+                if (hot.length > 0 && latest.length > 0) linkContainer.appendChild(makeDivider());
+                latest.forEach(f => linkContainer.appendChild(makeSingleCard(f)));
+
+                if (past.length > 0) {
+                    if (hot.length + latest.length > 0) linkContainer.appendChild(makeDivider());
+                    const heading = document.createElement('h2');
+                    heading.className = 'text-sm font-bold text-gray-500 px-1';
+                    heading.textContent = 'これまでのバージョン';
+                    linkContainer.appendChild(heading);
+                    past.forEach(([base, items]) => linkContainer.appendChild(makeGroupCard(base, items)));
+                }
 
             } catch (err) {
                 linkContainer.innerHTML = `<div class="bg-red-50 text-red-500 p-6 rounded-2xl text-center font-bold">${err.message}</div>`;
@@ -347,26 +339,25 @@
             }
         }
 
-        // 各ツールの <meta name="description"> を読んで、カードに説明文を出す
-        // 説明がない・読み込めないときは、元の表示のままにする
-        const descriptionCache = {};
-
-        function loadDescription(url) {
-            if (!descriptionCache[url]) {
-                descriptionCache[url] = fetch(url)
-                    .then(res => res.ok ? res.text() : '')
-                    .then(html => {
-                        const doc = new DOMParser().parseFromString(html, 'text/html');
-                        const meta = doc.querySelector('meta[name="description"]');
-                        return meta ? (meta.getAttribute('content') || '').trim() : '';
-                    })
-                    .catch(() => '');
-            }
-            return descriptionCache[url];
+        // 各ツールのHTMLから、説明文と目印を読む
+        //   <meta name="description" content="説明文">   … カードに出す説明
+        //   <meta name="launcher" content="old">         … 最新でも「これまでのバージョン」に入れる目印
+        // 読み込めない・5秒待っても返ってこないときは、説明も目印もなしとしてあつかう
+        function loadInfo(url) {
+            const none = { description: '', isOld: false };
+            const load = fetch(url)
+                .then(res => res.ok ? res.text() : '')
+                .then(html => {
+                    const doc = new DOMParser().parseFromString(html, 'text/html');
+                    const read = name => (doc.querySelector(`meta[name="${name}"]`)?.getAttribute('content') || '').trim();
+                    return { description: read('description'), isOld: read('launcher') === 'old' };
+                })
+                .catch(() => none);
+            const timeout = new Promise(resolve => setTimeout(() => resolve(none), 5000));
+            return Promise.race([load, timeout]);
         }
 
-        async function showDescription(card, url) {
-            const text = await loadDescription(url);
+        function showDescription(card, text) {
             if (!text) return;
             const el = card.querySelector('.description');
             el.textContent = text;
@@ -374,10 +365,16 @@
             el.classList.add('leading-relaxed', 'mt-1');
         }
 
+        function makeDivider() {
+            const hr = document.createElement('hr');
+            hr.className = 'border-0 border-t border-gray-200 my-1';
+            return hr;
+        }
+
         // 🔥 ここにファイル名を書くと、一番上にHOTとして出るゆ
         const HOT_FILES = ['spritestudio5.html'];
 
-        function makeHotCard(name, url) {
+        function makeHotCard({ name, url, description }) {
             const card = document.createElement('div');
             card.className = 'card p-5 rounded-2xl flex justify-between items-center gap-3 shadow-md text-white';
             card.style.background = 'linear-gradient(135deg, #f97316, #ec4899)';
@@ -394,11 +391,11 @@
                     開く
                 </a>
             `;
-            showDescription(card, url);
+            showDescription(card, description);
             return card;
         }
 
-        function makeSingleCard(name, url) {
+        function makeSingleCard({ name, url, description }) {
             const card = document.createElement('div');
             card.className = 'card bg-white p-5 rounded-2xl border border-gray-100 flex justify-between items-center gap-3 shadow-sm';
             card.innerHTML = `
@@ -413,7 +410,7 @@
                     開く
                 </a>
             `;
-            showDescription(card, url);
+            showDescription(card, description);
             return card;
         }
 
@@ -429,13 +426,9 @@
                 </svg>
                 <div class="bg-purple-50 p-3 rounded-xl text-xl">📂</div>
                 <div class="flex-1">
-                    <h3 class="font-bold text-gray-800">${base}* <span class="text-xs text-gray-400 font-normal">${items.length}件</span></h3>
-                    <p class="description text-xs text-gray-500 uppercase tracking-widest">Serial Group</p>
+                    <h3 class="font-bold text-gray-800">${base} <span class="text-xs text-gray-400 font-normal">${items.length}件</span></h3>
                 </div>
             `;
-
-            // グループは一番新しい番号のツールの説明を出す
-            showDescription(header, items[0].url);
 
             const body = document.createElement('div');
             body.className = 'border-t border-gray-100';

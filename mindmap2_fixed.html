@@ -132,7 +132,7 @@
 
     <div id="loading-overlay">
         <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-white mb-4"></div>
-        <span>保存画像を作成中だゆ...🥺</span>
+        <span>保存画像を作成中です...</span>
     </div>
 
     <div id="canvas-container">
@@ -419,7 +419,7 @@
             div.appendChild(img);
             
             div.addEventListener('dblclick', () => {
-                if(confirm('この画像を削除するゆ？🥺')) div.remove();
+                if(confirm('この画像を削除しますか？')) div.remove();
             });
 
             let isDraggingNode = false;
@@ -536,7 +536,7 @@
         }
 
         clearLinesBtn.addEventListener('click', () => {
-            if (confirm('描いた線を全部消すゆ？🥺')) {
+            if (confirm('描いた線をすべて消しますか？')) {
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
                 ctx.beginPath();
                 saveHistory();
@@ -544,7 +544,7 @@
         });
 
         clearImagesBtn.addEventListener('click', () => {
-            if (confirm('貼った画像を全部消すゆ？🥺')) {
+            if (confirm('貼った画像をすべて消しますか？')) {
                 document.querySelectorAll('.image-node').forEach(n => n.remove());
             }
         });
@@ -592,7 +592,7 @@
                     link.click();
                 } catch (err) {
                     console.error(err);
-                    alert('保存に失敗しちゃったゆ...🥺 画像が多すぎるか、メモリ不足かもしれないだゆ。');
+                    alert('保存に失敗しました。画像が多すぎるか、メモリが不足している可能性があります。');
                 } finally {
                     loadingOverlay.style.display = 'none';
                 }
