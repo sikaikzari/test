@@ -6,4 +6,4 @@ https://sikaikzari.github.io/test/tools2.html
 https://sikaikzari.github.io/test/spritestudio5.html
 
 #Image Mind Map Tool Pro
-https://sikaikzari.github.io/test/mindmap2.html
+https://sikaikzari.github.io/test/mindmap3.html

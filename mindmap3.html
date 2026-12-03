@@ -1,0 +1,1324 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>MindMap Tool</title>
+    <meta name="description" content="画像と画像を線でつないで、関係をひと目で見せるマインドマップ。スタンプや文字も置けます">
+    <meta name="updated" content="2026-12-03">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            touch-action: none;
+            overflow: hidden;
+            background-color: #e5e7eb;
+            background-image: radial-gradient(#d1d5db 1px, transparent 1px);
+            background-size: 20px 20px;
+            margin: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+        #canvas-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 10000; /* 通常はペイントが最前面だゆ */
+            background: transparent;
+        }
+        /* ペイントはえんぴつ（左下の先から線が出る）、消しゴムは消える範囲と同じ大きさの丸 */
+        #paintCanvas {
+            cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' fill='white' stroke='%23374151' stroke-width='1.3' stroke-linejoin='round'%3E%3Cpath d='M2 20 3.5 14.5 15 3q1.5-1.5 3 0l1 1q1.5 1.5 0 3L7.5 18.5zM3.5 14.5l4 4M13 5l4 4'/%3E%3C/svg%3E") 2 20, crosshair;
+        }
+        #paintCanvas.eraser {
+            cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='52' height='52'%3E%3Ccircle cx='26' cy='26' r='25' fill='none' stroke='%236b7280' stroke-width='1'/%3E%3C/svg%3E") 26 26, crosshair;
+        }
+        .image-node {
+            position: absolute;
+            cursor: move;
+            user-select: none;
+            -webkit-user-select: none;
+            /* z-indexはJS側で管理するゆ */
+            border: 2px solid transparent;
+            transition: border-color 0.2s;
+            min-width: 50px;
+            min-height: 50px;
+            touch-action: none;
+            -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent;
+            /* [FIX1] heightをautoにして画像の縦横比に合わせるゆ */
+            width: 200px;
+            height: auto;
+        }
+        .image-node.active {
+            border-color: #3b82f6;
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.6);
+        }
+        .image-node img {
+            pointer-events: none;
+            display: block;
+            border-radius: 12px;
+            /* [FIX1] widthは100%、heightはautoで縦横比を保つゆ */
+            width: 100%;
+            height: auto;
+            object-fit: contain;
+            -webkit-user-drag: none;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+        }
+        /* スタンプと文字は、影や角丸を画像の中に描いてあるので枠側ではつけない */
+        .image-node.sticker { min-width: 0; min-height: 0; }
+        .image-node.sticker img { border-radius: 0; box-shadow: none; }
+
+        /* マウスで選んだものの枠と、四隅のハンドル（パソコンだけ）。左上の×が削除、右上の青丸が回転、右下の白丸が回転＋拡大縮小、左下の四角が拡大縮小 */
+        .image-node.selected { border-color: #3b82f6; }
+        .corner-handle { display: none; }
+        @media (any-hover: hover) and (any-pointer: fine) {
+            .corner-handle {
+                display: block;
+                position: absolute;
+                width: 24px;
+                height: 24px;
+                margin: -12px;
+            }
+            .corner-handle::after {
+                content: '';
+                position: absolute;
+                inset: 6px;
+                background: white;
+                border: 2px solid #3b82f6;
+                border-radius: 3px;
+                opacity: 0;
+            }
+            .corner-handle.both::after { inset: 3px; border-width: 3px; border-radius: 50%; }
+            .corner-handle.close { cursor: pointer; }
+            .corner-handle.close::after {
+                inset: 2px;
+                border: none;
+                border-radius: 50%;
+                background: #6b7280 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='white' stroke-width='3.5' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E") center / 12px no-repeat;
+            }
+            .corner-handle.close:hover::after { background-color: #ef4444; }
+            .corner-handle.both { cursor: grab; }
+            .corner-handle.rotate::after {
+                inset: 1px;
+                border: none;
+                border-radius: 50%;
+                background: #3b82f6 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5'/%3E%3C/svg%3E") center / 14px no-repeat;
+            }
+            .image-node:hover .corner-handle::after,
+            .image-node.selected .corner-handle::after { opacity: 1; }
+        }
+        /* ドラッグ中は、カーソルが丸から少しずれても形を変えない */
+        body.turning * { cursor: var(--drag-cursor) !important; }
+        /* 回しているあいだだけ、カーソルの横に角度を出す */
+        #angleLabel {
+            position: fixed;
+            z-index: 15000;
+            pointer-events: none;
+            padding: 0.2rem 0.5rem;
+            border-radius: 0.5rem;
+            background: #374151;
+            color: white;
+            font-size: 0.8rem;
+            font-weight: bold;
+        }
+        #angleLabel[hidden] { display: none; }
+
+        /* 消したあとに少しだけ出るお知らせ */
+        #toast {
+            position: fixed;
+            top: calc(1rem + env(safe-area-inset-top));
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 25000;
+            pointer-events: none;
+            white-space: nowrap;
+            padding: 0.5rem 1rem;
+            border-radius: 0.75rem;
+            background: #374151;
+            color: white;
+            font-size: 0.875rem;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+        #toast.show { opacity: 1; }
+
+        .panel {
+            position: fixed;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20001;
+            background: rgba(255, 255, 255, 0.97);
+            padding: 0.75rem;
+            border-radius: 1.25rem;
+            box-shadow: 0 4px 20px rgb(0 0 0 / 0.2);
+            width: 92%;
+            max-width: 380px;
+        }
+        .panel[hidden], .btn[hidden] { display: none; }
+        #stampPanel { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.25rem; }
+        #stampPanel[hidden] { display: none; }
+        #stampPanel button { font-size: 1.75rem; line-height: 1; padding: 0.5rem 0; border-radius: 0.75rem; }
+        #stampPanel button { touch-action: none; cursor: grab; -webkit-touch-callout: none; }
+        #stampPanel.dragging { opacity: 0; pointer-events: none; }
+        #stampPanel button:hover { background: #e5e7eb; }
+        /* 文字の入力らんは、スマホのキーボードに隠れないよう画面の上に出す */
+        #textPanel { top: calc(1rem + env(safe-area-inset-top)); }
+        #textInput {
+            width: 100%;
+            font-size: 16px;
+            padding: 0.6rem;
+            border: 1px solid #d1d5db;
+            border-radius: 0.75rem;
+            resize: none;
+            user-select: text;
+            -webkit-user-select: text;
+            touch-action: auto;
+        }
+        .controls {
+            position: fixed;
+            bottom: 1.5rem;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20000;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 0.5rem;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(8px);
+            padding: 0.75rem;
+            border-radius: 1.25rem;
+            box-shadow: 0 -4px 15px -3px rgb(0 0 0 / 0.1);
+            width: 95%;
+            max-width: 850px;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            margin-bottom: env(safe-area-inset-bottom);
+        }
+        .btn {
+            padding: 0.6rem 0.9rem;
+            border-radius: 0.75rem;
+            font-weight: bold;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 0.3rem;
+            font-size: 0.875rem;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .btn:active { transform: scale(0.95); }
+        .btn-blue { background-color: #3b82f6; color: white; }
+        .btn-red { background-color: #ef4444; color: white; }
+        .btn-orange { background-color: #f97316; color: white; }
+        .btn-green { background-color: #10b981; color: white; }
+        .btn-gray { background-color: #6b7280; color: white; }
+        .btn-white { background-color: #ffffff; color: #374151; border: 1px solid #d1d5db; }
+        .active-mode { ring: 3px ring-offset-2 ring-blue-500; opacity: 1; transform: scale(1.05); }
+        .inactive-mode { opacity: 0.7; }
+        
+        .undo-redo-group {
+            display: flex;
+            gap: 0.25rem;
+            border-right: 1px solid #e5e7eb;
+            padding-right: 0.5rem;
+            margin-right: 0.25rem;
+        }
+
+        #loading-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.5);
+            z-index: 30000;
+            color: white;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loading-overlay">
+        <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-white mb-4"></div>
+        <span id="loadingText">保存画像を作成中です...</span>
+    </div>
+
+    <div id="canvas-container">
+        <canvas id="paintCanvas"></canvas>
+    </div>
+
+    <div id="angleLabel" hidden></div>
+    <div id="toast" role="status"></div>
+    <div id="stampPanel" class="panel" hidden></div>
+
+    <div id="textPanel" class="panel" hidden>
+        <textarea id="textInput" rows="3" placeholder="文字を入力" aria-label="文字を入力"></textarea>
+        <div class="flex justify-end gap-2 mt-2">
+            <button id="textDeleteBtn" class="btn btn-red mr-auto">削除</button>
+            <button id="textCancelBtn" class="btn btn-white">やめる</button>
+            <button id="textOkBtn" class="btn btn-blue disabled:opacity-40">置く</button>
+        </div>
+    </div>
+
+    <div class="controls">
+        <div class="undo-redo-group">
+            <button id="undoBtn" class="btn btn-white" title="戻る (←)">
+                <span>⬅️</span>
+            </button>
+            <button id="redoBtn" class="btn btn-white" title="進む (→)">
+                <span>➡️</span>
+            </button>
+        </div>
+
+        <input type="file" id="imageInput" accept="image/*" class="hidden" multiple>
+        <button id="addImgBtn" class="btn btn-blue">
+            <span>📷</span> 画像
+        </button>
+        <button id="stampBtn" class="btn btn-blue">
+            <span>⭐</span> スタンプ
+        </button>
+        <button id="textBtn" class="btn btn-blue">
+            <span>💬</span> 文字
+        </button>
+        
+        <button id="drawModeBtn" class="btn btn-gray active-mode">
+            <span>✏️</span> ペイント
+        </button>
+        <button id="eraserModeBtn" class="btn btn-white inactive-mode">
+            <span>🧹</span> 消しゴム
+        </button>
+        <button id="moveModeBtn" class="btn btn-gray inactive-mode">
+            <span>🖐️</span> 移動
+        </button>
+        
+        <button id="clearLinesBtn" class="btn btn-orange">
+            <span>〰️</span> 線クリア
+        </button>
+        <button id="clearImagesBtn" class="btn btn-orange">
+            <span>🖼️</span> 画像クリア
+        </button>
+        <button id="clearAllBtn" class="btn btn-red">
+            <span>🗑️</span> 全消し
+        </button>
+        
+        <button id="saveBtn" class="btn btn-green">
+            <span>💾</span> 保存
+        </button>
+    </div>
+
+    <script>
+        const container = document.getElementById('canvas-container');
+        let canvas = document.getElementById('paintCanvas');
+        let ctx = canvas.getContext('2d');
+        const imageInput = document.getElementById('imageInput');
+        const addImgBtn = document.getElementById('addImgBtn');
+        const drawModeBtn = document.getElementById('drawModeBtn');
+        const eraserModeBtn = document.getElementById('eraserModeBtn');
+        const moveModeBtn = document.getElementById('moveModeBtn');
+        const clearLinesBtn = document.getElementById('clearLinesBtn');
+        const clearImagesBtn = document.getElementById('clearImagesBtn');
+        const saveBtn = document.getElementById('saveBtn');
+        const undoBtn = document.getElementById('undoBtn');
+        const redoBtn = document.getElementById('redoBtn');
+        const stampBtn = document.getElementById('stampBtn');
+        const textBtn = document.getElementById('textBtn');
+        const stampPanel = document.getElementById('stampPanel');
+        const textPanel = document.getElementById('textPanel');
+        const textInput = document.getElementById('textInput');
+        const textOkBtn = document.getElementById('textOkBtn');
+        const textCancelBtn = document.getElementById('textCancelBtn');
+        const textDeleteBtn = document.getElementById('textDeleteBtn');
+        const angleLabel = document.getElementById('angleLabel');
+        const loadingText = document.getElementById('loadingText');
+        const loadingOverlay = document.getElementById('loading-overlay');
+
+        let isDrawing = false;
+        let mode = 'draw'; 
+        let lastX = 0;
+        let lastY = 0;
+        const strokeColor = '#2dd4bf'; 
+
+        // 履歴の1件 = そのときの線と、置いてあるもの全部
+        let historyStack = [{ lines: null, nodes: [] }];
+        let historyIndex = 0;
+        let currentLines = null;        // いま描いてある線（画像データ。なければ null）
+        const imageSources = new Map(); // 画像の番号 → 画像データ（履歴には番号だけ入れて軽くする）
+        let nodeCounter = 0;
+
+        // [FIX3] 画像レイヤー管理用のカウンターだゆ
+        let imageZCounter = 20;
+
+        // ペイントcanvasのz-index管理だゆ
+        // 通常はペイントが最前面（10000）、画像操作中は画像の下（10）
+        function bringCanvasToFront() {
+            canvas.style.zIndex = "10000";
+        }
+        function sendCanvasBehind() {
+            canvas.style.zIndex = "10";
+        }
+
+        function snapshotNodes() {
+            return [...document.querySelectorAll('.image-node')].map(n => ({
+                id: n.nodeId,
+                imageId: n.imageId,
+                alt: n.querySelector('img').alt,
+                sticker: n.classList.contains('sticker'),
+                data: { ...n.dataset },
+                rotation: n.getRotation(),
+                left: n.style.left, top: n.style.top, width: n.style.width, zIndex: n.style.zIndex
+            })).sort((a, b) => a.id - b.id);
+        }
+
+        // 前と変わっていたら履歴に足す
+        function commitHistory() {
+            const nodes = snapshotNodes();
+            const now = historyStack[historyIndex];
+            // さわって重なり順が変わっただけのときは、1回分の操作に数えない
+            const key = (list) => JSON.stringify(list.map(n => ({ ...n, zIndex: 0 })));
+            if (now.lines === currentLines && key(now.nodes) === key(nodes)) {
+                now.nodes = nodes;
+                return;
+            }
+            historyStack = historyStack.slice(0, historyIndex + 1);
+            historyStack.push({ lines: currentLines, nodes });
+            if (historyStack.length > 30) historyStack.shift();
+            historyIndex = historyStack.length - 1;
+
+            // もう戻ることのない画像は手放す
+            const used = new Set(historyStack.flatMap(h => h.nodes.map(n => n.imageId)));
+            [...imageSources.keys()].forEach(id => { if (!used.has(id)) imageSources.delete(id); });
+        }
+
+        function undo() {
+            if (historyIndex > 0) showHistory(historyIndex - 1);
+        }
+
+        function redo() {
+            if (historyIndex < historyStack.length - 1) showHistory(historyIndex + 1);
+        }
+
+        function showHistory(index) {
+            if (isDrawing) return;
+            historyIndex = index;
+            const entry = historyStack[index];
+            closeTextPanel();
+            applyNodes(entry.nodes);
+            if (entry.lines !== currentLines) drawLines(entry.lines);
+        }
+
+        // 置いてあるものを、記録したときの状態に合わせる
+        function applyNodes(list) {
+            const current = new Map([...document.querySelectorAll('.image-node')].map(n => [n.nodeId, n]));
+            list.forEach(rec => {
+                let node = current.get(rec.id);
+                current.delete(rec.id);
+                if (!node) {
+                    node = createImageNode(imageSources.get(rec.imageId), rec.imageId);
+                    node.nodeId = rec.id;
+                } else if (node.imageId !== rec.imageId) {
+                    setNodeImage(node, imageSources.get(rec.imageId), rec.imageId);
+                }
+                node.classList.toggle('sticker', rec.sticker);
+                Object.assign(node.dataset, rec.data);
+                node.querySelector('img').alt = rec.alt;
+                Object.assign(node.style, { left: rec.left, top: rec.top, width: rec.width, zIndex: rec.zIndex });
+                node.setRotation(rec.rotation);
+                imageZCounter = Math.max(imageZCounter, Number(rec.zIndex) || 0);
+                nodeCounter = Math.max(nodeCounter, rec.id);
+            });
+            current.forEach(removeNode);
+        }
+
+        function setNodeImage(node, src, imageId) {
+            node.imageId = imageId || 'img:' + Date.now() + ':' + Math.random();
+            imageSources.set(node.imageId, src);
+            node.querySelector('img').src = src;
+        }
+
+        function drawLines(lines) {
+            currentLines = lines;
+            if (!lines) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                return Promise.resolve();
+            }
+            return new Promise(resolve => {
+                const img = new Image();
+                img.onload = () => {
+                    // 続けて押されたときは、最後に選んだ線だけを描く
+                    if (currentLines === lines) {
+                        ctx.globalCompositeOperation = 'source-over';
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        ctx.drawImage(img, 0, 0);
+                        setCtxStyle();
+                    }
+                    resolve();
+                };
+                img.onerror = resolve;
+                img.src = lines;
+            });
+        }
+
+        function setCtxStyle() {
+            if (mode === 'eraser') {
+                ctx.globalCompositeOperation = 'destination-out';
+                ctx.lineWidth = 50; 
+            } else {
+                ctx.globalCompositeOperation = 'source-over';
+                ctx.strokeStyle = strokeColor;
+                ctx.lineWidth = 4;
+            }
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+        }
+
+        function initCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            setCtxStyle();
+            updateCanvasInteraction();
+        }
+
+        function resizeCanvas() {
+            // 文字入力中にキーボードで画面が縮んでも、描いた線が切れないようにする
+            if (!textPanel.hidden && canvas.width === window.innerWidth) return;
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = canvas.width;
+            tempCanvas.height = canvas.height;
+            const tempCtx = tempCanvas.getContext('2d');
+            tempCtx.drawImage(canvas, 0, 0);
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            setCtxStyle();
+            ctx.drawImage(tempCanvas, 0, 0);
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        initCanvas();
+
+        // 線をなめらかにする強さ（1で補正なし。小さいほどなめらかだが、線が遅れてついてくる）
+        const SMOOTHING = 0.6;
+        let midX = 0, midY = 0; // どこまで線を引いたか
+        let rawX = 0, rawY = 0; // 補正する前のいまの位置
+        let hasMoved = false;
+
+        const startDrawingHandler = (e) => {
+            if (mode === 'move') return;
+            isDrawing = true;
+            const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+            const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+            [lastX, lastY] = [midX, midY] = [rawX, rawY] = [clientX, clientY];
+            hasMoved = false;
+        };
+
+        const drawHandler = (e) => {
+            if (!isDrawing || mode === 'move') return;
+            const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+            const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+            [rawX, rawY] = [clientX, clientY];
+            hasMoved = true;
+            // 手ぶれを少しならしてから、点と点のまんなか同士をカーブでつなぐ
+            const x = lastX + (clientX - lastX) * SMOOTHING;
+            const y = lastY + (clientY - lastY) * SMOOTHING;
+            const nextMidX = (lastX + x) / 2, nextMidY = (lastY + y) / 2;
+            ctx.beginPath();
+            ctx.moveTo(midX, midY);
+            ctx.quadraticCurveTo(lastX, lastY, nextMidX, nextMidY);
+            ctx.stroke();
+            [midX, midY] = [nextMidX, nextMidY];
+            [lastX, lastY] = [x, y];
+        };
+
+        const stopDrawingHandler = () => { 
+            if (isDrawing) {
+                isDrawing = false;
+                if (hasMoved) { // 遅れている分を、離した場所までつなぐ
+                    ctx.beginPath();
+                    ctx.moveTo(midX, midY);
+                    ctx.quadraticCurveTo(lastX, lastY, rawX, rawY);
+                    ctx.stroke();
+                }
+                currentLines = canvas.toDataURL();
+            }
+        };
+
+        canvas.addEventListener('mousedown', startDrawingHandler);
+        window.addEventListener('mousemove', drawHandler);
+        window.addEventListener('mouseup', stopDrawingHandler);
+        
+        canvas.addEventListener('touchstart', (e) => {
+            if (mode !== 'move') {
+                startDrawingHandler(e);
+                e.preventDefault();
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (mode !== 'move') {
+                drawHandler(e);
+                e.preventDefault();
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', stopDrawingHandler);
+
+        container.addEventListener('touchstart', (e) => {
+            if (e.target === container || e.target === canvas) {
+                // 余白またはcanvas直タップ → ペイントを最前面に戻すゆ
+                bringCanvasToFront();
+                document.querySelectorAll('.image-node').forEach(n => n.classList.remove('active'));
+            }
+        });
+
+        window.addEventListener('keydown', (e) => {
+            // 文字入力中の矢印キーはカーソル移動に使う
+            if (e.target === textInput) return;
+            if (e.key === 'ArrowLeft') undo();
+            else if (e.key === 'ArrowRight') redo();
+            else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNode) {
+                // 選んでいるものを消す（戻るボタンで戻せるので確認は出さない）
+                e.preventDefault();
+                removeNode(selectedNode);
+                commitHistory();
+            }
+        });
+
+        undoBtn.addEventListener('click', undo);
+        redoBtn.addEventListener('click', redo);
+
+        drawModeBtn.addEventListener('click', () => setMode('draw'));
+        eraserModeBtn.addEventListener('click', () => setMode('eraser'));
+        moveModeBtn.addEventListener('click', () => setMode('move'));
+
+        function updateCanvasInteraction() {
+            canvas.classList.toggle('eraser', mode === 'eraser');
+            if (mode === 'move') {
+                canvas.style.pointerEvents = "none";
+                // 移動モードでは画像をタップできるようにcanvasを下に送るゆ
+                sendCanvasBehind();
+            } else {
+                canvas.style.pointerEvents = "auto";
+                bringCanvasToFront();
+            }
+        }
+
+        function setMode(newMode) {
+            mode = newMode;
+            selectNode(null);
+            [drawModeBtn, eraserModeBtn, moveModeBtn].forEach(btn => {
+                btn.classList.remove('active-mode');
+                btn.classList.add('inactive-mode');
+            });
+
+            if (mode === 'draw' || mode === 'eraser') {
+                const target = mode === 'draw' ? drawModeBtn : eraserModeBtn;
+                target.classList.replace('inactive-mode', 'active-mode');
+                // ペイント・消しゴムモードでは常に最前面だゆ
+                bringCanvasToFront();
+            } else if (mode === 'move') {
+                moveModeBtn.classList.replace('inactive-mode', 'active-mode');
+                // 移動モードに入ったらとりあえず下に送っておくゆ
+                sendCanvasBehind();
+            }
+            updateCanvasInteraction();
+            setCtxStyle();
+        }
+
+        addImgBtn.addEventListener('click', () => imageInput.click());
+
+        imageInput.addEventListener('change', (e) => {
+            const files = e.target.files;
+            if (files.length > 0) {
+                setMode('move');
+            }
+            for (let file of files) {
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    selectNode(createImageNode(event.target.result));
+                    commitHistory();
+                };
+                reader.readAsDataURL(file);
+            }
+            imageInput.value = '';
+        });
+
+        // ===== マウスでの選択・回転・拡大縮小（パソコンだけ） =====
+        const hasMouse = window.matchMedia('(any-hover: hover) and (any-pointer: fine)');
+        const ROTATE_SNAP = 10; // 2本指で回したときの吸い付きと同じ角度
+        let selectedNode = null;
+
+        function selectNode(node) {
+            if (node && !hasMouse.matches) return;
+            if (selectedNode) selectedNode.classList.remove('selected');
+            selectedNode = node;
+            if (node) node.classList.add('selected');
+        }
+
+        let toastTimer = null;
+        function showToast(text) {
+            const toast = document.getElementById('toast');
+            toast.textContent = text;
+            toast.classList.add('show');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => toast.classList.remove('show'), 3000);
+        }
+
+        function removeNode(node) {
+            if (node === selectedNode) selectNode(null);
+            node.remove();
+        }
+
+        // 何もないところをさわったら選択をはずす
+        container.addEventListener('mousedown', (e) => {
+            if (!e.target.closest('.image-node')) selectNode(null);
+        });
+
+        // ドラッグが終わるまで、ウィンドウ全体でマウスを追いかける
+        function trackMouse(onMove, onEnd) {
+            const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+                if (onEnd) onEnd();
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+        }
+
+        // 右上用の、カーブした両矢印のカーソル。画像の傾きに合わせて向きも変える
+        function rotateCursor(deg) {
+            const d = 'M8 10A14 14 0 0 1 22 24M12 6L8 10L12 14M18 20L22 24L26 20';
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 32 32" fill="none" stroke-linecap="round" stroke-linejoin="round"><g transform="rotate(${Math.round(deg)} 16 16)"><path d="${d}" stroke="white" stroke-width="4.5"/><path d="${d}" stroke="#374151" stroke-width="2"/></g></svg>`;
+            return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 11 11, grab`;
+        }
+
+        // まんなかを軸に回す。withResize なら、軸からの距離に合わせて大きさも変える
+        function startRotate(node, e, withResize) {
+            const cx = node.offsetLeft + node.offsetWidth / 2;
+            const cy = node.offsetTop + node.offsetHeight / 2;
+            const angleAt = (ev) => Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180 / Math.PI;
+            const offset = node.getRotation() - angleAt(e);
+            const distAt = (ev) => Math.hypot(ev.clientX - cx, ev.clientY - cy);
+            const startDist = distAt(e);
+            const startWidth = node.offsetWidth;
+            const setDragCursor = () => document.body.style.setProperty('--drag-cursor',
+                withResize ? 'grabbing' : rotateCursor(node.getRotation()));
+            setDragCursor();
+            document.body.classList.add('turning');
+            const update = (ev) => {
+                let deg = angleAt(ev) + offset;
+                deg -= 360 * Math.round(deg / 360); // -180〜180にそろえる
+                const near = Math.round(deg / 90) * 90;
+                if (Math.abs(deg - near) < ROTATE_SNAP) deg = near;
+                node.setRotation(deg);
+                setDragCursor();
+                if (withResize) {
+                    node.style.width = Math.max(40, startWidth * distAt(ev) / startDist) + 'px';
+                    node.style.left = (cx - node.offsetWidth / 2) + 'px';
+                    node.style.top = (cy - node.offsetHeight / 2) + 'px';
+                }
+                angleLabel.textContent = Math.round(deg) + '°';
+                angleLabel.style.left = (ev.clientX + 18) + 'px';
+                angleLabel.style.top = (ev.clientY + 18) + 'px';
+                angleLabel.hidden = false;
+            };
+            trackMouse(update, () => {
+                angleLabel.hidden = true;
+                document.body.classList.remove('turning');
+            });
+        }
+
+        function startResize(node, e, sx, sy) {
+            // 回転していても、つかんだ角の反対側の角が動かないように計算する
+            const rad = node.getRotation() * Math.PI / 180;
+            const cos = Math.cos(rad), sin = Math.sin(rad);
+            const turn = (x, y) => [x * cos - y * sin, x * sin + y * cos];
+            const w = node.offsetWidth, h = node.offsetHeight;
+            const [cx, cy] = turn(sx * w / 2, sy * h / 2);
+            const anchorX = node.offsetLeft + w / 2 - cx;
+            const anchorY = node.offsetTop + h / 2 - cy;
+            const diagX = cx * 2, diagY = cy * 2;
+
+            trackMouse((ev) => {
+                // マウスの動きを対角線の向きに直して倍率にする（縦横比は変わらない）
+                const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
+                const zoom = 1 + (dx * diagX + dy * diagY) / (diagX * diagX + diagY * diagY);
+                node.style.width = Math.max(40, w * zoom) + 'px';
+                const nw = node.offsetWidth, nh = node.offsetHeight;
+                const [nx, ny] = turn(sx * nw / 2, sy * nh / 2);
+                node.style.left = (anchorX + nx - nw / 2) + 'px';
+                node.style.top = (anchorY + ny - nh / 2) + 'px';
+            });
+        }
+
+        function addCornerHandles(node) {
+            const resizeHandles = [];
+            let rotateHandle = null;
+            [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => {
+                const isRotate = sx > 0 && sy < 0; // 右上：回転だけ
+                const isBoth = sx > 0 && sy > 0;   // 右下：回転＋拡大縮小（左下は拡大縮小だけ）
+                const isClose = sx < 0 && sy < 0;  // 左上：削除
+                const h = document.createElement('div');
+                h.className = 'corner-handle' + (isClose ? ' close' : isRotate ? ' rotate' : isBoth ? ' both' : '');
+                h.title = isClose ? '削除' : isRotate ? 'ドラッグで回転' : isBoth ? 'ドラッグで回転と拡大・縮小' : 'ドラッグで拡大・縮小';
+                h.style.left = sx < 0 ? '0' : '100%';
+                h.style.top = sy < 0 ? '0' : '100%';
+                h.addEventListener('dblclick', (e) => e.stopPropagation());
+                // 戻るボタンで戻せるので、確認は出さずにすぐ消す
+                if (isClose) h.addEventListener('click', () => removeNode(node));
+                h.addEventListener('mousedown', (e) => {
+                    if (mode !== 'move' || e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selectNode(node);
+                    node.style.zIndex = ++imageZCounter;
+                    if (isClose) return;
+                    if (isRotate || isBoth) startRotate(node, e, isBoth);
+                    else startResize(node, e, sx, sy);
+                });
+                node.appendChild(h);
+                if (isRotate) rotateHandle = h;
+                else if (!isBoth && !isClose) resizeHandles.push({ h, base: sx === sy ? 45 : 135 });
+            });
+
+            // 回転に合わせて、カーソルの矢印の向きも変える
+            node.updateHandleCursors = () => {
+                const cursors = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
+                rotateHandle.style.cursor = rotateCursor(node.getRotation());
+                resizeHandles.forEach(({ h, base }) => {
+                    const step = Math.round((base + node.getRotation()) / 45);
+                    h.style.cursor = cursors[((step % 4) + 4) % 4];
+                });
+            };
+            node.updateHandleCursors();
+        }
+
+        // ===== スタンプと文字 =====
+        // どちらも1枚の画像にしてから置くので、動かす・回す・吸い付く・保存は写真と同じ処理で動く
+        const STAMPS = ['⭐', '❤️', '👍', '💡', '🔥', '🎵', '❗', '❓', '⭕', '❌', '➡️', '👑'];
+        const STICKER_FONT = '"Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic", Meiryo, sans-serif';
+
+        function makeStamp(emoji) {
+            const c = document.createElement('canvas');
+            c.width = c.height = 400;
+            const g = c.getContext('2d');
+            g.font = `300px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+            const m = g.measureText(emoji);
+            // 端末ごとに絵文字の位置がちがうので、実際の大きさを測ってまんなかに描く
+            g.fillText(emoji,
+                200 - (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2,
+                200 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+            return { src: c.toDataURL(), width: 110 };
+        }
+
+        function makeTextBox(text) {
+            const SCALE = 4, SIZE = 18, LINE = 27, PAD_X = 16, PAD_Y = 11, MAX = 260;
+            const c = document.createElement('canvas');
+            const g = c.getContext('2d');
+            const font = `bold ${SIZE}px ${STICKER_FONT}`;
+            g.font = font;
+
+            const lines = [];
+            for (const row of text.split('\n')) {
+                let line = '';
+                for (const ch of row) {
+                    if (line && g.measureText(line + ch).width > MAX) {
+                        lines.push(line);
+                        line = '';
+                    }
+                    line += ch;
+                }
+                lines.push(line);
+            }
+
+            const w = Math.ceil(Math.max(...lines.map(l => g.measureText(l).width))) + PAD_X * 2;
+            const h = lines.length * LINE + PAD_Y * 2;
+            c.width = w * SCALE;
+            c.height = h * SCALE;
+            g.scale(SCALE, SCALE);
+            g.fillStyle = '#fff3d1';
+            g.beginPath();
+            g.moveTo(12, 0);
+            g.arcTo(w, 0, w, h, 12);
+            g.arcTo(w, h, 0, h, 12);
+            g.arcTo(0, h, 0, 0, 12);
+            g.arcTo(0, 0, w, 0, 12);
+            g.fill();
+            g.font = font;
+            g.fillStyle = '#374151';
+            g.textBaseline = 'middle';
+            lines.forEach((l, i) => g.fillText(l, PAD_X, PAD_Y + LINE * (i + 0.5)));
+            return { src: c.toDataURL(), width: w };
+        }
+
+        // 続けて置いても重ならないよう、画面のまんなかから少しずつずらす
+        let stickerCount = 0;
+        function placeSticker(made, kind, label) {
+            setMode('move');
+            const node = createImageNode(made.src);
+            const shift = (stickerCount++ % 5 - 2) * 30;
+            node.classList.add('sticker');
+            node.dataset.kind = kind;
+            node.querySelector('img').alt = label;
+            node.style.width = made.width + 'px';
+            node.style.left = Math.round((window.innerWidth - made.width) / 2 + shift) + 'px';
+            node.style.top = Math.round(window.innerHeight * 0.35 + shift) + 'px';
+            selectNode(node);
+            return node;
+        }
+
+        STAMPS.forEach(emoji => {
+            const b = document.createElement('button');
+            b.textContent = emoji;
+            let dragged = false;
+            b.addEventListener('click', () => {
+                if (dragged) return; // ドラッグで置いたあとの click は無視
+                placeSticker(makeStamp(emoji), 'スタンプ', emoji);
+                stampPanel.hidden = true;
+            });
+            // そのままドラッグすると、好きな場所まで持っていける（マウスも指も同じ）
+            b.addEventListener('pointerdown', (e) => {
+                dragged = false;
+                if (e.button !== 0 || !e.isPrimary) return;
+                let node = null;
+                const onMove = (ev) => {
+                    if (ev.pointerId !== e.pointerId) return;
+                    if (!node) {
+                        if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 8) return;
+                        dragged = true;
+                        node = placeSticker(makeStamp(emoji), 'スタンプ', emoji);
+                        stampPanel.classList.add('dragging');
+                    }
+                    const half = parseFloat(node.style.width) / 2;
+                    node.style.left = (ev.clientX - half) + 'px';
+                    node.style.top = (ev.clientY - half) + 'px';
+                };
+                const onEnd = (ev) => {
+                    if (ev.pointerId !== e.pointerId) return;
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onEnd);
+                    window.removeEventListener('pointercancel', onEnd);
+                    if (!node) return;
+                    stampPanel.classList.remove('dragging');
+                    stampPanel.hidden = true;
+                    // 下のボタンの上で離したら、隠れてしまうので置かない
+                    const bar = document.querySelector('.controls').getBoundingClientRect();
+                    const onBar = ev.clientX > bar.left && ev.clientX < bar.right && ev.clientY > bar.top;
+                    if (ev.type === 'pointercancel' || onBar) removeNode(node);
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onEnd);
+                window.addEventListener('pointercancel', onEnd);
+            });
+            stampPanel.appendChild(b);
+        });
+
+        stampBtn.addEventListener('click', () => {
+            closeTextPanel();
+            stampPanel.style.bottom = (window.innerHeight - document.querySelector('.controls').getBoundingClientRect().top + 10) + 'px';
+            stampPanel.hidden = !stampPanel.hidden;
+        });
+        // パネルの外をさわったら閉じる
+        window.addEventListener('pointerdown', (e) => {
+            if (!stampPanel.contains(e.target) && !stampBtn.contains(e.target)) stampPanel.hidden = true;
+        });
+
+        let editingNode = null; // 直している文字（新しく置くときは null）
+
+        function openTextPanel(node) {
+            editingNode = node;
+            textInput.value = node ? node.dataset.text : '';
+            textOkBtn.textContent = node ? '直す' : '置く';
+            textDeleteBtn.hidden = !node;
+            textOkBtn.disabled = !textInput.value.trim();
+            textPanel.hidden = false;
+            textInput.focus();
+        }
+        function closeTextPanel() {
+            textInput.blur();
+            textPanel.hidden = true;
+            editingNode = null;
+        }
+
+        textBtn.addEventListener('click', () => openTextPanel(null));
+        textCancelBtn.addEventListener('click', closeTextPanel);
+        textInput.addEventListener('input', () => { textOkBtn.disabled = !textInput.value.trim(); });
+        textDeleteBtn.addEventListener('click', () => {
+            removeNode(editingNode);
+            closeTextPanel();
+        });
+        textOkBtn.addEventListener('click', () => {
+            const text = textInput.value.trim();
+            const made = makeTextBox(text);
+            let node = editingNode;
+            if (node) {
+                // 指で広げた大きさの割合は、文字を直しても保つ
+                const zoom = parseFloat(node.style.width) / node.dataset.baseWidth;
+                setNodeImage(node, made.src);
+                node.querySelector('img').alt = text;
+                node.style.width = made.width * zoom + 'px';
+            } else {
+                node = placeSticker(made, '文字', text);
+            }
+            node.dataset.text = text;
+            node.dataset.baseWidth = made.width;
+            closeTextPanel();
+        });
+
+        // ダブルクリック／ダブルタップ：文字は直す、画像とスタンプは削除
+        function onDoubleTap(node) {
+            if (node.dataset.text) openTextPanel(node);
+            else {
+                removeNode(node);
+                showToast(`${node.dataset.kind || '画像'}を消しました（⬅️で戻せます）`);
+            }
+        }
+
+        function createImageNode(src, imageId) {
+            const div = document.createElement('div');
+            div.className = 'image-node';
+            div.style.left = '100px';
+            div.style.top = '100px';
+            // [FIX1] widthだけ設定してheightはCSSのautoに任せるゆ
+            div.style.width = '200px';
+            let rotation = 0;
+
+            // [FIX3] 追加時に最前面に来るようにするゆ
+            imageZCounter++;
+            div.style.zIndex = imageZCounter;
+
+            const img = document.createElement('img');
+            div.appendChild(img);
+            div.nodeId = ++nodeCounter;
+            setNodeImage(div, src, imageId);
+            
+            div.getRotation = () => rotation;
+            div.setRotation = (deg) => {
+                rotation = deg;
+                div.style.transform = `rotate(${deg}deg)`;
+                div.updateHandleCursors();
+            };
+            addCornerHandles(div);
+
+            div.addEventListener('dblclick', () => onDoubleTap(div));
+
+            // スマホでは dblclick が届かないので、ダブルタップを自分で数える
+            let tapStart = null;
+            let lastTapTime = 0;
+            div.addEventListener('touchstart', (e) => {
+                tapStart = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+            }, { passive: true });
+            div.addEventListener('touchend', (e) => {
+                const t = e.changedTouches[0];
+                const isTap = mode === 'move' && tapStart && Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y) < 10;
+                tapStart = null;
+                if (!isTap) { lastTapTime = 0; return; }
+                if (e.timeStamp - lastTapTime < 350) {
+                    lastTapTime = 0;
+                    onDoubleTap(div);
+                } else {
+                    lastTapTime = e.timeStamp;
+                }
+            });
+
+            let isDraggingNode = false;
+            let moveOffset = { x: 0, y: 0 };
+            let nodeInitialDistance = 0;
+            let nodeInitialWidth = 0;
+            let initialTouchAngle = 0;
+            let initialRotation = 0;
+            
+            // [FIX2] どのノードが操作中かを管理するゆ
+            let isThisNodeActive = false;
+            
+            const SNAP_THRESHOLD = 10; 
+
+            const onStart = (e) => {
+                if (mode === 'move') {
+                    // 画像を触ったらペイントを下に送るゆ
+                    sendCanvasBehind();
+                }
+                
+                if (mode !== 'move') return;
+
+                // [FIX2] このノードがアクティブになったことを記録するゆ
+                isThisNodeActive = true;
+                if (e.type === 'mousedown') selectNode(div);
+                
+                div.classList.add('active');
+                // [FIX3] 触ったら最前面に来るゆ
+                imageZCounter++;
+                div.style.zIndex = imageZCounter;
+
+                if (e.touches && e.touches.length === 2) {
+                    isDraggingNode = false;
+                    nodeInitialDistance = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    nodeInitialWidth = div.offsetWidth;
+                    initialTouchAngle = Math.atan2(
+                        e.touches[1].clientY - e.touches[0].clientY,
+                        e.touches[1].clientX - e.touches[0].clientX
+                    );
+                    initialRotation = rotation;
+                } else {
+                    isDraggingNode = true;
+                    const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+                    const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+                    moveOffset.x = clientX - div.offsetLeft;
+                    moveOffset.y = clientY - div.offsetTop;
+                }
+            };
+
+            const onMove = (e) => {
+                if (mode !== 'move') return;
+                // [FIX2] このノードがアクティブなときだけ動くゆ！
+                if (!isThisNodeActive) return;
+
+                if (e.touches && e.touches.length === 2) {
+                    const currentDistance = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    if (nodeInitialDistance > 0) {
+                        const zoomFactor = currentDistance / nodeInitialDistance;
+                        const newWidth = nodeInitialWidth * zoomFactor;
+                        if (newWidth > 40) div.style.width = newWidth + 'px';
+                    }
+                    const currentAngle = Math.atan2(
+                        e.touches[1].clientY - e.touches[0].clientY,
+                        e.touches[1].clientX - e.touches[0].clientX
+                    );
+                    const angleDiffDeg = (currentAngle - initialTouchAngle) * 180 / Math.PI;
+                    let rawRotation = initialRotation + angleDiffDeg;
+                    let snappedRotation = rawRotation;
+                    const snapAngles = [0, 90, 180, 270, 360, -90, -180, -270];
+                    for (let target of snapAngles) {
+                        if (Math.abs(rawRotation - target) < SNAP_THRESHOLD) {
+                            snappedRotation = target;
+                            break;
+                        }
+                    }
+                    div.setRotation(snappedRotation);
+                } else if (isDraggingNode) {
+                    const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+                    const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+                    div.style.left = (clientX - moveOffset.x) + 'px';
+                    div.style.top = (clientY - moveOffset.y) + 'px';
+                }
+            };
+
+            const onEnd = () => {
+                isDraggingNode = false;
+                nodeInitialDistance = 0;
+                // [FIX2] アクティブ状態を解除するゆ
+                isThisNodeActive = false;
+                div.classList.remove('active');
+                // [FIX3] z-indexはそのまま保持するゆ（リセットしないゆ！）
+            };
+
+            div.addEventListener('mousedown', onStart);
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onEnd);
+            div.addEventListener('touchstart', (e) => {
+                onStart(e);
+                if (mode === 'move') e.preventDefault();
+            }, { passive: false });
+            window.addEventListener('touchmove', (e) => {
+                onMove(e);
+                if (mode === 'move') e.preventDefault();
+            }, { passive: false });
+            window.addEventListener('touchend', onEnd);
+
+            container.appendChild(div);
+            return div;
+        }
+
+        function clearLines() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.beginPath();
+            currentLines = null;
+        }
+        function clearNodes() {
+            document.querySelectorAll('.image-node').forEach(removeNode);
+        }
+
+        // 確認ダイアログはブラウザに止められることがあるので使わない。すぐ消して、戻るボタンで戻せるようにする
+        clearLinesBtn.addEventListener('click', () => {
+            clearLines();
+            showToast('線を消しました（⬅️で戻せます）');
+        });
+        clearImagesBtn.addEventListener('click', () => {
+            clearNodes();
+            showToast('画像・スタンプ・文字を消しました（⬅️で戻せます）');
+        });
+        document.getElementById('clearAllBtn').addEventListener('click', () => {
+            clearLines();
+            clearNodes();
+            showToast('全部消しました（⬅️で戻せます）');
+        });
+
+        // ===== 自動保存（更新しても続きから始められる） =====
+        // 写真は大きいので、localStorageではなくIndexedDBに入れる。データはこのブラウザの中だけに残る
+        let db = null;
+        let saveTimer = null;
+        let lastSaved = '';
+        let saveErrorShown = false;
+
+        function saveNow() {
+            clearTimeout(saveTimer);
+            if (!db) return;
+            const state = { mode, nodes: snapshotNodes(), lines: currentLines };
+            const images = new Map(state.nodes.map(n => [n.imageId, imageSources.get(n.imageId)]));
+            const json = JSON.stringify(state);
+            if (json === lastSaved) return;
+            lastSaved = json;
+
+            const tx = db.transaction('data', 'readwrite');
+            const store = tx.objectStore('data');
+            store.put(state, 'state');
+            const keysReq = store.getAllKeys();
+            keysReq.onsuccess = () => {
+                const stored = new Set(keysReq.result);
+                images.forEach((src, id) => { if (!stored.has(id)) store.put(src, id); });
+                stored.forEach(key => { if (key !== 'state' && !images.has(key)) store.delete(key); });
+            };
+            tx.onabort = () => {
+                lastSaved = '';
+                console.error(tx.error);
+                if (saveErrorShown) return;
+                saveErrorShown = true;
+                alert('自動保存ができませんでした。画像が多すぎる可能性があります。「保存」で画像として残してください。');
+            };
+        }
+
+        function scheduleSave() {
+            clearTimeout(saveTimer);
+            saveTimer = setTimeout(saveNow, 300);
+        }
+
+        function readSaved() {
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('data');
+                const store = tx.objectStore('data');
+                let state = null;
+                store.get('state').onsuccess = (e) => {
+                    state = e.target.result;
+                    if (!state) return;
+                    loadingText.textContent = '前回の続きを読みこんでいます...';
+                    loadingOverlay.style.display = 'flex'; // 読みこみ中に操作すると食いちがうので待ってもらう
+                    state.nodes.forEach(n => {
+                        store.get(n.imageId).onsuccess = (ev) => {
+                            if (ev.target.result) imageSources.set(n.imageId, ev.target.result);
+                        };
+                    });
+                };
+                tx.oncomplete = () => resolve(state);
+                tx.onabort = () => reject(tx.error);
+            });
+        }
+
+        async function restore() {
+            const state = await readSaved();
+            if (!state) return;
+            const nodes = state.nodes.filter(n => imageSources.has(n.imageId));
+            nodes.forEach((n, i) => {
+                // 番号をつける前の形で保存されたデータも読めるようにする
+                if (!n.id) { n.id = i + 1; n.sticker = n.className === 'sticker'; }
+            });
+            applyNodes(nodes);
+            await drawLines(state.lines);
+            await Promise.all([...document.querySelectorAll('.image-node img')].map(img => img.decode().catch(() => {})));
+            setMode(state.mode);
+            historyStack = [{ lines: currentLines, nodes: snapshotNodes() }];
+            historyIndex = 0;
+        }
+
+        // 操作が終わるたびに、変わっていれば履歴に残す（それぞれの処理のあとに動く）
+        ['mouseup', 'touchend', 'click', 'dblclick'].forEach(type => window.addEventListener(type, () => {
+            if (!isDrawing) commitHistory();
+        }));
+
+        if (window.indexedDB) {
+            const openReq = indexedDB.open('mindmap3', 1);
+            openReq.onupgradeneeded = () => openReq.result.createObjectStore('data');
+            openReq.onerror = () => console.warn('自動保存は使えません', openReq.error);
+            openReq.onsuccess = async () => {
+                db = openReq.result;
+                try {
+                    await restore();
+                } catch (err) {
+                    console.error('前回の続きを読みこめませんでした', err);
+                } finally {
+                    loadingOverlay.style.display = 'none';
+                }
+                // 読みこみが終わってから保存を始める（先に空の状態で上書きしないため）
+                ['mouseup', 'touchend', 'click', 'dblclick', 'keyup'].forEach(type => window.addEventListener(type, scheduleSave));
+                container.addEventListener('load', scheduleSave, true); // 画像が置かれたとき
+                document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+                window.addEventListener('pagehide', saveNow);
+            };
+        }
+
+        saveBtn.addEventListener('click', async () => {
+            loadingText.textContent = '保存画像を作成中です...';
+            loadingOverlay.style.display = 'flex';
+            
+            setTimeout(async () => {
+                try {
+                    const exportCanvas = document.createElement('canvas');
+                    exportCanvas.width = canvas.width;
+                    exportCanvas.height = canvas.height;
+                    const exCtx = exportCanvas.getContext('2d');
+                    
+                    exCtx.fillStyle = '#e5e7eb';
+                    exCtx.fillRect(0,0,exportCanvas.width, exportCanvas.height);
+                    
+                    // [FIX3] z-index順にソートして描くゆ！
+                    const nodes = Array.from(document.querySelectorAll('.image-node'));
+                    nodes.sort((a, b) => (parseInt(a.style.zIndex) || 0) - (parseInt(b.style.zIndex) || 0));
+
+                    for (let node of nodes) {
+                        const img = node.querySelector('img');
+                        const x = parseInt(node.style.left);
+                        const y = parseInt(node.style.top);
+                        const w = node.offsetWidth;
+                        const h = node.offsetHeight;
+                        const rotStr = node.style.transform;
+                        const match = rotStr.match(/rotate\((.+?)deg\)/);
+                        const angle = match ? parseFloat(match[1]) : 0;
+                        
+                        exCtx.save();
+                        exCtx.translate(x + w/2, y + h/2);
+                        exCtx.rotate(angle * Math.PI / 180);
+                        exCtx.drawImage(img, -w/2, -h/2, w, h);
+                        exCtx.restore();
+                    }
+
+                    exCtx.drawImage(canvas, 0, 0);
+
+                    const dataUrl = exportCanvas.toDataURL('image/png');
+                    const link = document.createElement('a');
+                    link.download = `mindmap_${Date.now()}.png`;
+                    link.href = dataUrl;
+                    link.click();
+                } catch (err) {
+                    console.error(err);
+                    alert('保存に失敗しました。画像が多すぎるか、メモリが不足している可能性があります。');
+                } finally {
+                    loadingOverlay.style.display = 'none';
+                }
+            }, 100);
+        });
+    </script>
+</body>
+</html>
