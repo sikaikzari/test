@@ -149,7 +149,7 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--border)
  <div class="row">
   <button class="small-btn" id="work-save">💾 作業を保存</button>
   <button class="small-btn" id="work-open">📂 作業を開く</button>
-  <input type="file" id="work-file" accept=".json,application/json" hidden>
+  <input type="file" id="work-file" hidden>
  </div>
  <div id="block-list"></div>
  <div id="empty-hint">ステージのキャラをタップして話者を選び、<br>「長押しで録音」を押しながら話してください</div>
@@ -1252,6 +1252,7 @@ $('video-save').onclick=async()=>{
 // =============================================
 // 自動保存（データはこのブラウザの中だけに残る）
 // =============================================
+let canSave=false; // 前回の続きを読み終わるまでは保存しない（からの状態で上書きしないため）
 let db=null,saveTimer=null,lastSaved='',saveFailed=false;
 const urlCache=new WeakMap();
 function canvasUrl(c){ // キャラの絵は描きかえずに差しかえるので、変換は1回でいい
@@ -1269,7 +1270,7 @@ function makeState(){
 }
 function saveNow(){
   clearTimeout(saveTimer);
-  if(!db) return;
+  if(!db||!canSave) return;
   const json=JSON.stringify(makeState());
   if(json===lastSaved) return;
   lastSaved=json;
@@ -1303,7 +1304,8 @@ async function applyState(state,audios){
   clips=state.clips.filter(c=>audios.has(c.audioId)).map(({audioId,...c})=>({...c,audio:{id:audioId,...audios.get(audioId),decoded:null}}));
 }
 
-// ----- 作業を1つのファイルにして、端末に保存する・開く -----
+// ----- 作業を1つのファイル（専用の拡張子 .manzai）にして、端末に保存する・開く -----
+// 中身はJSON。iPhoneは知らない拡張子を選べなくしてしまうので、選ぶときは種類をしぼらず、中身で見分ける
 function toBase64(buf){
   const b=new Uint8Array(buf); let t='';
   for(let i=0;i<b.length;i+=8192) t+=String.fromCharCode(...b.subarray(i,i+8192));
@@ -1313,8 +1315,8 @@ function fromBase64(t){ return Uint8Array.from(atob(t),c=>c.charCodeAt(0)).buffe
 $('work-save').onclick=async()=>{
   const data={app:'manzai-maker',version:1,state:makeState(),audios:{}};
   clips.forEach(c=>{ data.audios[c.audio.id]={type:c.audio.type,data:toBase64(c.audio.buf)}; });
-  const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
-  try{ await saveFile(blob,'manzai_'+today()+'.json','.json','漫才メーカーの作業'); }
+  const blob=new Blob([JSON.stringify(data)],{type:'application/octet-stream'});
+  try{ await saveFile(blob,'manzai_'+today()+'.manzai','.manzai','漫才メーカーの作業'); }
   catch(err){ if(err.name!=='AbortError'){ console.error(err); toast('保存できませんでした。もう一度お試しください'); } }
 };
 $('work-open').onclick=()=>{ stopPlay(); $('work-file').click(); };
@@ -1335,7 +1337,7 @@ $('work-file').onchange=async e=>{
     });
   }catch(err){
     console.error(err);
-    toast('このファイルは開けませんでした。\n「作業を保存」で作ったファイルを選んでください');
+    toast('このファイルは開けませんでした。\n「作業を保存」で作った .manzai のファイルを選んでください');
   }
 };
 async function restore(){
@@ -1376,11 +1378,13 @@ fixVh();
 (async()=>{
   const opened=await openDb();
   db=opened;
-  let ok=false;
-  try{ ok=Boolean(opened)&&await restore(); }catch(err){ console.error('前回の続きを読みこめませんでした',err); }
+  let ok=false,failed=false;
+  try{ ok=Boolean(opened)&&await restore(); }catch(err){ failed=true; console.error('前回の続きを読みこめませんでした',err); }
   if(!ok) setDefaults();
   $('loading').hidden=true;
+  canSave=!failed; // 読めなかったときは、残っているデータを消さないように自動保存を止める
   renderAll();
+  if(failed) toast('前回の続きを読みこめませんでした。\nページを読みこみ直してください（自動保存は止めています）');
 })();
 </script>
 </body>

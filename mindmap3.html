@@ -1355,6 +1355,8 @@
                     await restore();
                 } catch (err) {
                     console.error('前回の続きを読みこめませんでした', err);
+                    db = null; // 残っているデータを上書きしないように、自動保存を止める
+                    showToast('前回の続きを読みこめませんでした。読みこみ直してください');
                 } finally {
                     loadingOverlay.style.display = 'none';
                 }
