@@ -284,6 +284,12 @@
                     return;
                 }
 
+                // 🔥 HOT：一番上にピックアップするファイル（元の場所にも残るゆ）
+                HOT_FILES.forEach(hot => {
+                    const f = htmlFiles.find(x => x.name === hot);
+                    if (f) linkContainer.appendChild(makeHotCard(f.name, `https://${user}.github.io/${repo}/${f.name}`));
+                });
+
                 const allStems = new Set(htmlFiles.map(f => f.name.replace(/\.html$/i, '')));
                 const groups = {};
                 const singles = [];
@@ -333,6 +339,28 @@
             } finally {
                 statusMsg.classList.add('hidden');
             }
+        }
+
+        // 🔥 ここにファイル名を書くと、一番上にHOTとして出るゆ
+        const HOT_FILES = ['spritestudio5.html'];
+
+        function makeHotCard(name, url) {
+            const card = document.createElement('div');
+            card.className = 'card p-5 rounded-2xl flex justify-between items-center shadow-md text-white';
+            card.style.background = 'linear-gradient(135deg, #f97316, #ec4899)';
+            card.innerHTML = `
+                <div class="flex items-center gap-4">
+                    <div class="bg-white/20 p-3 rounded-xl text-xl">🔥</div>
+                    <div>
+                        <h3 class="font-bold">${name}</h3>
+                        <p class="text-xs uppercase tracking-widest text-white/80">Hot Pick</p>
+                    </div>
+                </div>
+                <a href="${url}" class="bg-white text-pink-600 hover:bg-pink-50 px-5 py-2 rounded-xl text-sm font-bold transition shadow-md">
+                    開くゆ！🥹
+                </a>
+            `;
+            return card;
         }
 
         function makeSingleCard(name, url) {
