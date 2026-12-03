@@ -120,7 +120,7 @@
             .mobile-fixed-top { flex-shrink: 0; display: flex; gap: 0.25rem; padding: 0.5rem; background-color: #0f172a; z-index: 1100; }
             .mobile-scrollable { flex-grow: 1; overflow-y: auto; padding: 0.5rem; padding-bottom: 120px; display: flex; flex-direction: column; }
             .draggable-box { position: relative !important; top: auto !important; left: auto !important; width: 100% !important; height: auto !important; margin-bottom: 0.75rem; min-height: unset !important; }
-            #box-browser { order: 99; }
+            #box-browser { order: 0; } #box-advanced { order: 99; }
             #box-preview-mobile, #box-quick-mobile { margin-bottom: 0; flex: 1 1 50%; height: 180px !important; min-height: 180px !important; }
             .resizer { display: none !important; }
         }
@@ -180,7 +180,7 @@
             <section id="box-quick-mobile" class="draggable-box bg-slate-800 p-2 rounded-2xl shadow-xl flex-1">
                 <div class="flex justify-between items-center mb-1 px-1">
                     <label class="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Quick</label>
-                    <button onclick="loadSample()" class="bg-violet-600 hover:bg-violet-500 text-white text-[9px] font-bold px-2.5 py-0.5 rounded-full shadow transition">🧙 サンプル</button>
+                    <button onclick="loadSample()" class="bg-violet-600 hover:bg-violet-500 text-white text-[9px] font-bold px-2.5 py-0.5 rounded-full shadow transition">🧙 サンプルで試す</button>
                 </div>
                 <div class="space-y-1 flex-grow flex flex-col justify-center px-1 overflow-hidden">
                     <div class="flex items-center justify-between bg-slate-900/50 p-1 rounded-lg border border-slate-700 w-[95%] mx-auto">
@@ -226,7 +226,7 @@
                 <div class="drag-handle flex justify-between items-center mb-1.5 px-2">
                     <label class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Quick</label>
                     <div class="flex items-center gap-1.5">
-                        <button onclick="loadSample()" class="bg-violet-600 hover:bg-violet-500 text-white text-[9px] font-bold px-2.5 py-0.5 rounded-full shadow transition">🧙 サンプル</button>
+                        <button onclick="loadSample()" class="bg-violet-600 hover:bg-violet-500 text-white text-[9px] font-bold px-2.5 py-0.5 rounded-full shadow transition">🧙 サンプルで試す</button>
                         <span class="text-slate-600">⠿</span>
                     </div>
                 </div>
@@ -275,8 +275,8 @@
             <section id="box-advanced" class="draggable-box bg-slate-800 p-4 rounded-2xl shadow-xl">
                 <div class="drag-handle flex justify-between items-center border-b border-slate-700 pb-2 mb-3">
                     <div class="flex items-center gap-2">
-                        <label class="text-[10px] font-bold text-slate-300 uppercase tracking-widest">Advanced Settings</label>
-                        <button id="btn-recommend" onclick="toggleRecommendPreset()" class="bg-slate-700 text-slate-400 text-[9px] font-bold px-3 py-1 rounded-full shadow transition-all duration-300">オススメ設定</button>
+                        <label class="text-[10px] font-bold text-slate-300 uppercase tracking-widest">Tune</label>
+                        <button id="btn-recommend" onclick="toggleRecommendPreset()" class="bg-slate-700 text-slate-400 text-[9px] font-bold px-3 py-1 rounded-full shadow transition-all duration-300">✨ オススメ設定 OFF</button>
                     </div>
                     <div class="flex items-center gap-2">
                         <span class="text-slate-600 lg:inline hidden">⠿</span>
@@ -391,7 +391,7 @@
                     <input type="checkbox" id="autoWalkToggle" checked> 🚶 方向別オート歩行
                 </label>
                 <label class="absolute top-11 left-2 z-10 flex items-center gap-1.5 bg-slate-900/80 text-[11px] font-bold text-amber-300 px-3 py-1.5 rounded-full border border-amber-500/40 cursor-pointer select-none">
-                    <input type="checkbox" id="sideFacesLeft" checked> ↔ 横向き素材は左向き
+                    <input type="checkbox" id="sideFacesLeft"> ↔ 横向き素材は左向き
                 </label>
                 <div id="player" class="absolute pointer-events-none" style="width: 85px; height: 102px; transform: translate(-50%, -100%);">
                     <canvas id="playerCanvas" width="170" height="204" class="w-full h-full"></canvas>
@@ -896,10 +896,10 @@
                 outlineOffset.value = 0.8; // 指示通り0.8
                 
                 btn.className = "bg-gradient-to-r from-amber-500 to-orange-600 text-white text-[9px] font-bold px-3 py-1 rounded-full shadow-lg"; 
-                isRecommendActive = true;
+                isRecommendActive = true; btn.textContent = "✨ オススメ設定 ON";
             } else {
                 if (previousSettings) { thresholdInput.value = previousSettings.threshold; shrinkInput.value = previousSettings.shrink; blurInput.value = previousSettings.blur; outlineOpt.checked = previousSettings.outline; outlineWidthInput.value = previousSettings.width; outlineAlphaInput.value = previousSettings.alpha; outlineColorMatchInput.value = previousSettings.match; outlineOffset.value = previousSettings.offset; }
-                btn.className = "bg-slate-700 text-slate-400 text-[9px] font-bold px-3 py-1 rounded-full shadow transition-all"; isRecommendActive = false;
+                btn.className = "bg-slate-700 text-slate-400 text-[9px] font-bold px-3 py-1 rounded-full shadow transition-all"; isRecommendActive = false; btn.textContent = "✨ オススメ設定 OFF";
             }
             outlineOpt.dispatchEvent(new Event('change')); ranges.forEach(r => r.in.dispatchEvent(new Event('input')));
         }
