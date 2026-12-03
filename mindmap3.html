@@ -268,6 +268,28 @@
             margin-right: 0.25rem;
         }
 
+        /* スマホだけ：下のボタンをたたむつまみ */
+        #foldBtn { display: none; }
+        @media (pointer: coarse), (max-width: 640px) {
+            #foldBtn {
+                display: flex;
+                flex-basis: 100%;
+                align-items: center;
+                justify-content: center;
+                gap: 0.4rem;
+                height: 32px;
+                margin: -0.5rem 0 -0.25rem;
+                color: #6b7280;
+            }
+            #foldMode { display: none; }
+            .controls.folded { width: max-content; flex-wrap: nowrap; align-items: center; gap: 0; padding: 0.3rem 0.3rem 0.3rem 0.5rem; }
+            .controls.folded > :not(#foldBtn):not(.undo-redo-group) { display: none; }
+            .controls.folded .undo-redo-group { border-right: none; padding: 0; margin: 0; }
+            .controls.folded #foldBtn { order: 1; flex-basis: auto; height: 44px; margin: 0; padding: 0 0.9rem; }
+            .controls.folded #foldMode { display: inline; }
+            .controls.folded #foldBtn svg { transform: rotate(180deg); }
+        }
+
         #loading-overlay {
             display: none;
             position: fixed;
@@ -329,6 +351,10 @@
     </div>
 
     <div class="controls">
+        <button id="foldBtn" aria-label="ボタンをたたむ" aria-expanded="true">
+            <span id="foldMode"></span>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
         <div class="undo-redo-group">
             <button id="undoBtn" class="btn btn-white" title="戻る (←)">
                 <span>⬅️</span>
@@ -655,6 +681,13 @@
             }
         });
 
+        const foldBtn = document.getElementById('foldBtn');
+        foldBtn.addEventListener('click', () => {
+            const folded = document.querySelector('.controls').classList.toggle('folded');
+            foldBtn.setAttribute('aria-expanded', String(!folded));
+            foldBtn.setAttribute('aria-label', folded ? 'ボタンをひらく' : 'ボタンをたたむ');
+        });
+
         undoBtn.addEventListener('click', undo);
         redoBtn.addEventListener('click', redo);
 
@@ -664,6 +697,7 @@
 
         function updateCanvasInteraction() {
             canvas.classList.toggle('eraser', mode === 'eraser');
+            document.getElementById('foldMode').textContent = { draw: '✏️', eraser: '🧹', move: '🖐️' }[mode];
             if (mode === 'move') {
                 canvas.style.pointerEvents = "none";
                 // 移動モードでは画像をタップできるようにcanvasを下に送るゆ
@@ -1431,7 +1465,7 @@
         }
         cropResetBtn.addEventListener('click', () => resetCrop().catch(cropFailed));
 
-        // パソコンは保存先を選ぶ。iPhoneはWebページから写真に直接入れられないので、画像の長押しで入れてもらう
+        // パソコンは保存先を選ぶ。iPhoneは共有メニューで選んでもらう（ダウンロードだと、場所を聞かずに保存されてしまう）
         const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
         const isAndroid = /Android/.test(navigator.userAgent);
         const shareBtn = document.getElementById('shareBtn');
@@ -1444,7 +1478,7 @@
         function saveMethod() {
             if (isAndroid) return 'android'; // ダウンロードした画像は写真アプリにも出る
             if (!isIOS && window.showSaveFilePicker) return 'picker';
-            if (isIOS) return 'ios';
+            if (isIOS && canShareImage()) return 'share';
             return 'download';
         }
 
@@ -1461,7 +1495,7 @@
             saveName.placeholder = defaultName(); // 空のまま保存すると、この名前になる
             document.getElementById('savePlace').textContent = {
                 picker: '「保存する」を押すと、保存先を選べます。',
-                ios: '画像を長押しして「“写真”に保存」を選ぶと、カメラロールに入ります。「保存する」を押すと、ファイルアプリのダウンロードに入ります。',
+                share: '「保存する」のあとに保存先を選べます。「画像を保存」でカメラロール、「“ファイル”に保存」で好きなフォルダに入ります。',
                 android: '保存先：ダウンロード（写真アプリやギャラリーから見られます）',
                 download: '保存先：ブラウザのダウンロード先のフォルダ。毎回選びたいときは、ブラウザの設定で「ファイルごとに保存先を確認する」をオンにしてください。'
             }[saveMethod()];
@@ -1481,7 +1515,10 @@
             const name = (saveName.value.trim().replace(/[\\/:*?"<>|]/g, '_') || saveName.placeholder) + '.png';
             try {
                 const blob = await saveBlob;
-                if (saveMethod() === 'picker') {
+                const method = saveMethod();
+                if (method === 'share') {
+                    await navigator.share({ files: [new File([blob], name, { type: 'image/png' })] });
+                } else if (method === 'picker') {
                     const handle = await window.showSaveFilePicker({
                         suggestedName: name,
                         types: [{ description: 'PNG画像', accept: { 'image/png': ['.png'] } }]
